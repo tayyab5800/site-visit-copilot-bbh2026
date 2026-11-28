@@ -1,0 +1,28 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Internal, local only: shared by Claude Code and Antigravity on this machine, never published
+AGENTS.md
+CLAUDE.md
+docs/
+.claude/
+.agents/
+
+# Sponsor material (Reonic): hackathon use only.
+# data/ stays local whatever the folder is called; only our own fixtures and test visits are published.
+data/*
+!data/fixtures/
+!data/testcases/
+Reonic_*
+
+# Build and tooling
+node_modules/
+.venv/
+__pycache__/
+.next/
+dist/
+build/
+*.log
+.DS_Store
