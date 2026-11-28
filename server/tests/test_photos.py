@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from server.pipeline.photos import (
     extract_image_slots,
     to_photo_info,
@@ -11,6 +13,8 @@ from server.pipeline.photos import (
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CHECKLIST_PATH = REPO_ROOT / "data" / "reonic" / "checklist.example.en.json"
+
+pytestmark = pytest.mark.skipif(not CHECKLIST_PATH.is_file(), reason="data/reonic/ not present")
 
 
 class _FakeInteractions:

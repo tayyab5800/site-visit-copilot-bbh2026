@@ -28,6 +28,17 @@ from server.pipeline.transcript import extract_transcript_facts
 logger = logging.getLogger("pipeline.resolve")
 
 FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
+MAX_SINGLE_SOURCE_CONFIDENCE = 0.9
+MAX_AGREED_CONFIDENCE = 0.97
+
+
+def _cap_single(value: float) -> float:
+    return round(max(0.0, min(MAX_SINGLE_SOURCE_CONFIDENCE, float(value))), 2)
+
+
+def _cap_agreed(a: float, b: float, boost: float = 0.05) -> float:
+    base = max(_cap_single(a), _cap_single(b))
+    return round(min(MAX_AGREED_CONFIDENCE, base + boost), 2)
 
 _MODERN_CABINET_RE = re.compile(
     r"\b(modern\s+[^\n]{0,20}(?:meter\s+cabinet|din[-\s]?rail)|spare\s+(?:meter\s+bay|din[-\s]?rail|space)|"
@@ -424,7 +435,7 @@ def _resolve_image_item(
     return {
         "value": value,
         "status": "filled",
-        "confidence": 0.95,
+        "confidence": MAX_SINGLE_SOURCE_CONFIDENCE,
         "evidence": evidence,
     }
 
@@ -467,7 +478,7 @@ def _resolve_radio_item(
                     f"'{part_text[t_pid]}'."
                 )
             else:
-                # True contradiction / changed mind during visit (e.g. timeline ASAP vs 4-6 months).
+                # True contradiction / changed mind during visit (e.g. revised schedule or scope).
                 latest = max(
                     valid_t,
                     key=lambda f: max((ev.get("segment", -1) for ev in f.get("evidence", [])), default=-1),
@@ -487,7 +498,7 @@ def _resolve_radio_item(
             res: dict[str, Any] = {
                 "value": p_pid,
                 "status": "filled",
-                "confidence": round(min(0.99, max(p_cand["confidence"], t_conf) + 0.05), 2),
+                "confidence": _cap_agreed(p_cand["confidence"], t_conf),
                 "evidence": combined_ev,
             }
             if t_note:
@@ -518,7 +529,7 @@ def _resolve_radio_item(
         return {
             "value": p_pid,
             "status": "filled",
-            "confidence": round(p_cand["confidence"], 2),
+            "confidence": _cap_single(p_cand["confidence"]),
             "evidence": p_cand["evidence"],
         }
 
@@ -526,7 +537,7 @@ def _resolve_radio_item(
         res = {
             "value": t_pid,
             "status": "conflict" if t_conflict else "filled",
-            "confidence": round(t_conf, 2),
+            "confidence": _cap_single(t_conf),
             "evidence": t_ev,
         }
         if t_note:
@@ -577,7 +588,7 @@ def _resolve_checkbox_item(
         return {
             "value": t_pids,
             "status": "filled",
-            "confidence": round(min(0.99, max(p_cand["confidence"], t_conf) + 0.04), 2),
+            "confidence": _cap_agreed(p_cand["confidence"], t_conf, boost=0.05),
             "evidence": combined_ev,
         }
 
@@ -585,7 +596,7 @@ def _resolve_checkbox_item(
         return {
             "value": p_pids,
             "status": "filled",
-            "confidence": round(p_cand["confidence"], 2),
+            "confidence": _cap_single(p_cand["confidence"]),
             "evidence": p_cand["evidence"],
         }
 
@@ -593,7 +604,7 @@ def _resolve_checkbox_item(
         return {
             "value": t_pids,
             "status": "filled",
-            "confidence": round(t_conf, 2),
+            "confidence": _cap_single(t_conf),
             "evidence": t_ev,
         }
 
@@ -619,7 +630,7 @@ def _resolve_freetext_item(
     return {
         "value": "; ".join(texts),
         "status": "filled",
-        "confidence": round(conf, 2),
+        "confidence": _cap_single(conf),
         "evidence": _dedupe_evidence(ev),
     }
 
@@ -839,7 +850,7 @@ def _main() -> int:
     transcript = json.loads(args.transcript.read_text(encoding="utf-8")) if args.transcript else None
     photo_paths = (
         [Path(p) if Path(p).is_file() else reonic / "images" / p for p in args.photos]
-        if args.photos
+        if args.photos is not None
         else _pick_example_photos(reonic)
     )
 
@@ -853,19 +864,22 @@ def _main() -> int:
     )
 
     counts: dict[str, int] = {}
+    max_conf = 0.0
     for block in result["checklist"]["blocks"]:
         for seg in block["segments"]:
             for item in seg["items"]:
                 if "result" in item:
                     st = item["result"]["status"]
                     counts[st] = counts.get(st, 0) + 1
+                    max_conf = max(max_conf, float(item["result"].get("confidence", 0.0)))
 
     print(
         f"RESOLVE visitId={result['visitId']} photos={len(result['photos'])} "
-        f"statuses={counts} flags={len(result['flags'])}"
+        f"statuses={counts} flags={len(result['flags'])} max_confidence={max_conf:.2f}"
     )
     for fl in result["flags"]:
-        print(f"  [{fl['level'].upper()}] {fl['text']} (items={len(fl['itemIds'])})")
+        ev_count = len(fl.get("evidence", []))
+        print(f"  [{fl['level'].upper()}] {fl['text']} (items={len(fl['itemIds'])}, evidence={ev_count})")
 
     has_old_cabinet = any(
         fl["level"] == "risk" and "meter cabinet" in fl["text"].lower() for fl in result["flags"]
@@ -873,8 +887,13 @@ def _main() -> int:
     has_asbestos = any(
         fl["level"] == "risk" and "asbestos" in fl["text"].lower() for fl in result["flags"]
     )
-    print(f"CHECK old_meter_cabinet_flagged={has_old_cabinet} asbestos_roof_flagged={has_asbestos}")
-    return 0 if (has_old_cabinet and has_asbestos) else 1
+    print(
+        f"CHECK old_meter_cabinet_flagged={has_old_cabinet} asbestos_roof_flagged={has_asbestos} "
+        f"max_confidence={max_conf:.2f}"
+    )
+    if args.photos is None:
+        return 0 if (has_old_cabinet and has_asbestos and max_conf <= MAX_AGREED_CONFIDENCE) else 1
+    return 0 if max_conf <= MAX_AGREED_CONFIDENCE else 1
 
 
 if __name__ == "__main__":

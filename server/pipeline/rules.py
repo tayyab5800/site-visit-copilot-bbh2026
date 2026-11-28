@@ -13,7 +13,10 @@ _OLD_CABINET_RE = re.compile(
     r"no\s+(?:free|spare)\s+(?:meter\s+)?space|no\s+room\s+for\s+the\s+pv)\b",
     re.IGNORECASE,
 )
-_LOW_FUSE_RE = re.compile(r"\b3\s*[x×]\s*(25|32|35|40)\s*a\b|\bmain\s+fuse[^\n]{0,30}\b(25|32|35|40)\s*a\b", re.IGNORECASE)
+_LOW_FUSE_RE = re.compile(
+    r"\b3\s*[x×]\s*(25|32|35|40)\s*a\b|\bmain\s+fuse[^\n]{0,30}\b(25|32|35|40)\s*a\b",
+    re.IGNORECASE,
+)
 _CLOSED_HAK_RE = re.compile(
     r"\b(closed[^\n]{0,35}(?:service\s+connection|hak|fuse\s+box)|"
     r"main\s+fuse[^\n]{0,25}(?:hidden|behind\s+a?\s*closed)|amperage\s+label\s+not\s+legible)\b",
@@ -42,10 +45,9 @@ _COMBI_NO_TANK_RE = re.compile(
     r"\b(combi\s+boiler|gastherme|no\s+hot\s+water\s+tank|without\s+a\s+hot\s+water\s+tank)\b",
     re.IGNORECASE,
 )
-_ACCESS_CLEARANCE_RE = re.compile(
+_LOW_CEILING_RE = re.compile(
     r"\b(low\s+(?:boiler\s+room\s+)?ceiling|ceiling\s+(?:height\s+)?(?:is\s+)?(?:1\.\d\d|2\.0[0-8])\s*m|"
-    r"20[0-8]\s*cm|lower\s+(?:buffer\s+)?tank|narrow\s+door|steep\s+stairs|"
-    r"(?:7[0-5]|6\d)\s*(?:cm\s+)?wide|kitchen\s+cupboard)\b",
+    r"20[0-8]\s*cm|lower\s+(?:buffer\s+)?tank|steep\s+stairs|kitchen\s+cupboard)\b",
     re.IGNORECASE,
 )
 _HERITAGE_RE = re.compile(
@@ -57,6 +59,76 @@ _SCAFFOLDING_BLOCKED_RE = re.compile(
     r"scaffolding\s+[^\n]{0,20}(?:difficult|impossible|blocked|permit))\b",
     re.IGNORECASE,
 )
+
+# Passage measurement extraction patterns (width < 80 cm or height < 2.00 m).
+_PAIR_DIM_RE = re.compile(
+    r"(?P<w>\d+(?:[.,]\d+)?)\s*(?P<wu>cm|m)?\s*(?:wide\s*)?(?:x|×|\bby\b)\s*"
+    r"(?P<h>\d+(?:[.,]\d+)?)\s*(?P<hu>cm|m)(?:\s*high)?",
+    re.IGNORECASE,
+)
+_WIDTH_BEFORE_RE = re.compile(
+    r"(?P<val>\d+(?:[.,]\d+)?)\s*(?P<unit>cm|m)\s*(?:clear\s+)?(?:wide|width)\b",
+    re.IGNORECASE,
+)
+_WIDTH_AFTER_RE = re.compile(
+    r"\b(?:(?:clear\s+)?width|narrow(?:est)?\s+(?:door|passage|stair\w*))\b"
+    r"[^.;,\n]{0,30}?(?P<val>\d+(?:[.,]\d+)?)\s*(?P<unit>cm|m)\b",
+    re.IGNORECASE,
+)
+_HEIGHT_BEFORE_RE = re.compile(
+    r"(?P<val>\d+(?:[.,]\d+)?)\s*(?P<unit>cm|m)\s*(?:clear\s+)?(?:high|height|clearance|headroom)\b",
+    re.IGNORECASE,
+)
+_HEIGHT_AFTER_RE = re.compile(
+    r"\b(?:height|clearance|headroom|lowest(?:\s+\w+){0,2}|underside|vault|beam|ceiling|archway|lintel)\b"
+    r"[^.;,\n]{0,45}?(?P<val>\d+(?:[.,]\d+)?)\s*(?P<unit>cm|m)\b",
+    re.IGNORECASE,
+)
+
+
+def _to_cm(val_str: str, unit: str | None) -> float:
+    num = float(val_str.replace(",", "."))
+    u = (unit or "").lower()
+    if u == "m":
+        return num * 100.0
+    if u == "cm":
+        return num
+    # Infer unit when omitted on the first value of a pair (e.g. "72 x 192 cm" vs "0.72 x 1.92 m")
+    return num * 100.0 if num < 4.0 else num
+
+
+def extract_tight_passage_measurements(text: str) -> list[str]:
+    """Return formatted tight passage measurements (width < 80 cm or height < 2.00 m)."""
+    widths_cm: list[float] = []
+    heights_cm: list[float] = []
+
+    for m in _PAIR_DIM_RE.finditer(text):
+        w_cm = _to_cm(m.group("w"), m.group("wu") or (m.group("hu") if float(m.group("w").replace(",", ".")) >= 10 else None))
+        h_cm = _to_cm(m.group("h"), m.group("hu"))
+        if 30.0 <= w_cm < 80.0:
+            widths_cm.append(w_cm)
+        if 100.0 <= h_cm < 200.0:
+            heights_cm.append(h_cm)
+
+    for pattern in (_WIDTH_BEFORE_RE, _WIDTH_AFTER_RE):
+        for m in pattern.finditer(text):
+            w_cm = _to_cm(m.group("val"), m.group("unit"))
+            if 30.0 <= w_cm < 80.0:
+                widths_cm.append(w_cm)
+
+    for pattern in (_HEIGHT_BEFORE_RE, _HEIGHT_AFTER_RE):
+        for m in pattern.finditer(text):
+            h_cm = _to_cm(m.group("val"), m.group("unit"))
+            if 100.0 <= h_cm < 200.0:
+                heights_cm.append(h_cm)
+
+    findings: list[str] = []
+    for w in sorted(set(round(x, 1) for x in widths_cm)):
+        label = f"{int(w)} cm" if w.is_integer() else f"{w:g} cm"
+        findings.append(f"{label} width")
+    for h in sorted(set(round(x, 1) for x in heights_cm)):
+        findings.append(f"{h / 100.0:.2f} m clearance")
+    return findings
 
 
 def _iter_items(checklist: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
@@ -113,6 +185,22 @@ def _selected_option_texts(item: dict[str, Any]) -> list[str]:
     return []
 
 
+def _choice_answer_state(items: list[dict[str, Any]]) -> tuple[bool, list[str], list[dict[str, Any]]]:
+    """Return (is_answered, selected_texts_lower, evidence). 'Not sure' counts as unanswered."""
+    selected: list[str] = []
+    ev: list[dict[str, Any]] = []
+    for item in items:
+        res = item.get("result")
+        if not res or res.get("status") == "missing":
+            continue
+        opts = [t.strip().lower() for t in _selected_option_texts(item) if t.strip()]
+        decisive = [t for t in opts if t != "not sure"]
+        if decisive:
+            selected.extend(decisive)
+            ev.extend(res.get("evidence", []))
+    return (bool(selected), selected, ev)
+
+
 def _item_id_for_slot(checklist: dict[str, Any], part_id: str) -> str | None:
     for _b, _s, item in _iter_items(checklist):
         if item.get("type") == "Image":
@@ -130,22 +218,32 @@ def _all_photo_text(photo_results: list[dict[str, Any]]) -> list[tuple[dict[str,
     return out
 
 
-def _all_transcript_text(transcript_facts: list[dict[str, Any]]) -> str:
-    chunks = []
+def _matching_transcript_evidence(
+    transcript_facts: list[dict[str, Any]],
+    pattern: re.Pattern[str],
+) -> list[dict[str, Any]]:
+    ev: list[dict[str, Any]] = []
     for f in transcript_facts:
-        chunks.append(f.get("fact", ""))
-        if f.get("proposed_text"):
-            chunks.append(str(f["proposed_text"]))
-        if f.get("note"):
-            chunks.append(str(f["note"]))
-    return " ; ".join(chunks)
+        blob = " ; ".join(
+            str(x) for x in (f.get("fact", ""), f.get("proposed_text") or "", f.get("note") or "")
+        )
+        if pattern.search(blob):
+            ev.extend(f.get("evidence", []))
+    return ev
 
 
-def _fallback_item_id(checklist: dict[str, Any]) -> list[str]:
-    for _b, _s, item in _iter_items(checklist):
-        if "result" in item:
-            return [item["id"]]
-    return []
+def _dedupe_evidence(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[tuple[Any, ...]] = set()
+    out: list[dict[str, Any]] = []
+    for ev in items:
+        if ev.get("kind") == "photo":
+            key: tuple[Any, ...] = ("photo", ev.get("file"))
+        else:
+            key = ("transcript", ev.get("segment"), ev.get("quote"))
+        if key not in seen:
+            seen.add(key)
+            out.append(ev)
+    return out
 
 
 def evaluate_domain_rules(
@@ -159,85 +257,110 @@ def evaluate_domain_rules(
     hidden = hidden_item_ids or set()
     flags: list[dict[str, Any]] = []
     valid_ids = {item["id"] for _b, _s, item in _iter_items(checklist)}
+    visible_items = _iter_visible_items(checklist, hidden)
 
     photo_blobs = _all_photo_text(photo_results)
-    transcript_blob = _all_transcript_text(transcript_facts)
 
-    def add_flag(level: str, text: str, item_ids: list[str]) -> None:
-        cleaned = [iid for iid in dict.fromkeys(item_ids) if iid in valid_ids]
-        if not cleaned:
-            cleaned = _fallback_item_id(checklist)
-        if not cleaned:
-            return
-        flags.append({"level": level, "text": text, "itemIds": cleaned})
+    def add_flag(
+        level: str,
+        text: str,
+        item_ids: list[str],
+        evidence: list[dict[str, Any]] | None = None,
+    ) -> None:
+        cleaned_ids = [iid for iid in dict.fromkeys(item_ids) if iid in valid_ids]
+        flag: dict[str, Any] = {
+            "level": level,
+            "text": text,
+            "itemIds": cleaned_ids,
+        }
+        deduped_ev = _dedupe_evidence(evidence or [])
+        if deduped_ev:
+            flag["evidence"] = deduped_ev
+        flags.append(flag)
 
     # 1. Old meter cabinet (highest-cost surprise)
+    # Answer decides when set ("Not sure" counts as unanswered); photo/transcript apply only while unanswered.
     cabinet_item_ids = _find_item_ids(checklist, "meter cabinet", hidden=hidden)
-    cabinet_yes = False
-    for _b, _s, item in _iter_visible_items(checklist, hidden):
-        if item["id"] in cabinet_item_ids and item.get("type") == "Radio":
-            if any(t.lower() == "yes" for t in _selected_option_texts(item)):
-                cabinet_yes = True
-    old_cab_photos = [p["file"] for p, blob in photo_blobs if _OLD_CABINET_RE.search(blob)]
-    old_cab_spoken = bool(_OLD_CABINET_RE.search(transcript_blob))
-    if cabinet_yes or old_cab_photos or old_cab_spoken:
-        sources = []
-        if old_cab_photos:
-            sources.append(f"photo {', '.join(old_cab_photos)}")
-        if old_cab_spoken:
-            sources.append("visit transcript")
-        src_hint = f" ({'; '.join(sources)})" if sources else ""
+    cabinet_radios = [
+        item for _b, _s, item in visible_items
+        if item["id"] in cabinet_item_ids and item.get("type") == "Radio"
+    ]
+    cab_answered, cab_opts, cab_ev = _choice_answer_state(cabinet_radios)
+    old_cab_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _OLD_CABINET_RE.search(blob)]
+    old_cab_tx_ev = _matching_transcript_evidence(transcript_facts, _OLD_CABINET_RE)
+
+    if cab_answered:
+        if any(o == "yes" for o in cab_opts):
+            add_flag(
+                "risk",
+                "Old meter cabinet requires replacement before PV or heat pump connection.",
+                cabinet_item_ids,
+                cab_ev + old_cab_photo_ev + old_cab_tx_ev,
+            )
+    elif old_cab_photo_ev or old_cab_tx_ev:
         add_flag(
             "risk",
-            f"Old meter cabinet detected{src_hint}: full cabinet replacement is likely required before PV or heat pump connection.",
+            "Old meter cabinet detected: full cabinet replacement is likely required before PV or heat pump connection.",
             cabinet_item_ids,
+            old_cab_photo_ev + old_cab_tx_ev,
         )
 
-    # 2. Possible asbestos corrugated fibre cement roof (always flag!)
-    asbestos_photos = [p["file"] for p, blob in photo_blobs if _ASBESTOS_RE.search(blob)]
-    asbestos_spoken = bool(_ASBESTOS_RE.search(transcript_blob))
-    if asbestos_photos or asbestos_spoken:
+    # 2. Possible asbestos corrugated fibre cement roof (always flag when observed)
+    asbestos_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _ASBESTOS_RE.search(blob)]
+    asbestos_tx_ev = _matching_transcript_evidence(transcript_facts, _ASBESTOS_RE)
+    if asbestos_photo_ev or asbestos_tx_ev:
         roof_ids = _find_item_ids(checklist, "roof surface", "tile type", "roof tile", hidden=hidden)
-        src = f"photo {', '.join(asbestos_photos)}" if asbestos_photos else "visit transcript"
         add_flag(
             "risk",
-            f"Possible asbestos roof detected ({src}): weathered corrugated fibre cement (Eternit) must be inspected and remediated before PV installation.",
+            "Possible asbestos roof detected: weathered corrugated fibre cement (Eternit) must be inspected and remediated before PV installation.",
             roof_ids,
+            asbestos_photo_ev + asbestos_tx_ev,
         )
 
     # 3. Main fuse rating / closed service connection box (HAK)
     hak_ids = _find_item_ids(checklist, "service connection box", "meter cabinet", hidden=hidden)
-    low_fuse_matches = [
-        (p["file"], m.group(0))
-        for p, blob in photo_blobs
-        if (m := _LOW_FUSE_RE.search(blob))
-    ]
-    if low_fuse_matches:
-        details = ", ".join(f"{rating} ({fname})" for fname, rating in low_fuse_matches)
+    low_fuse_ratings: list[str] = []
+    low_fuse_ev: list[dict[str, Any]] = []
+    for p, blob in photo_blobs:
+        m = _LOW_FUSE_RE.search(blob)
+        if m:
+            rating = m.group(0)
+            if rating not in low_fuse_ratings:
+                low_fuse_ratings.append(rating)
+            low_fuse_ev.append({"kind": "photo", "file": p["file"]})
+    if low_fuse_ratings:
         add_flag(
             "risk",
-            f"Low main fuse rating visible in service connection box ({details}): verify grid load capacity for heat pump and/or wallbox.",
+            f"Low main fuse rating visible in service connection box ({', '.join(low_fuse_ratings)}): verify grid load capacity for heat pump and/or wallbox.",
             hak_ids,
+            low_fuse_ev,
         )
     else:
-        closed_hak_photos = [p["file"] for p, blob in photo_blobs if _CLOSED_HAK_RE.search(blob)]
-        if closed_hak_photos:
+        closed_hak_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _CLOSED_HAK_RE.search(blob)]
+        if closed_hak_ev:
             add_flag(
                 "risk",
-                f"Service connection box main fuse rating is hidden behind a closed cover ({', '.join(closed_hak_photos)}): verify main fuse amperage before sizing.",
+                "Service connection box main fuse rating is hidden behind a closed cover: verify main fuse amperage before sizing.",
                 hak_ids,
+                closed_hak_ev,
             )
 
     # 4. Roof obstacles, shading, or damaged tiles
     obstacle_hits: list[str] = []
-    for _p, blob in photo_blobs:
+    obstacle_ev: list[dict[str, Any]] = []
+    for p, blob in photo_blobs:
         if any(
             kw in blob.lower()
             for kw in ("roof", "tile", "dormer", "chimney", "skylight", "shading", "tree")
         ):
+            matched_here = False
             for label, pattern in _OBSTACLE_PATTERNS:
-                if pattern.search(blob) and label not in obstacle_hits:
-                    obstacle_hits.append(label)
+                if pattern.search(blob):
+                    matched_here = True
+                    if label not in obstacle_hits:
+                        obstacle_hits.append(label)
+            if matched_here:
+                obstacle_ev.append({"kind": "photo", "file": p["file"]})
     if obstacle_hits:
         roof_ids = _find_item_ids(checklist, "roof surface", "tile type", hidden=hidden)
         summary = ", ".join(obstacle_hits[:5])
@@ -245,112 +368,256 @@ def evaluate_domain_rules(
             "risk",
             f"Roof obstacles, shading, or tile condition noted ({summary}): check usable PV area, yield impact, and roof repairs.",
             roof_ids,
+            obstacle_ev,
         )
 
-    # 5. Existing systems (PV, solar thermal, EV wallbox)
+    # 5. Existing systems (Existing PV, solar thermal, EV wallbox)
+    # Reads Existing PV and solar thermal answers first; photo text applies only when unanswered.
     existing_items: list[str] = []
     existing_refs: list[str] = []
-    if any(_EXISTING_WALLBOX_RE.search(blob) for _p, blob in photo_blobs):
-        existing_items.append("EV wallbox")
-        existing_refs.extend(_find_item_ids(checklist, "other customer wishes", "meter cabinet", hidden=hidden))
-    if any(_EXISTING_PV_RE.search(blob) for _p, blob in photo_blobs):
+    existing_ev: list[dict[str, Any]] = []
+
+    pv_radios = [
+        item for _b, _s, item in visible_items
+        if item.get("type") == "Radio" and "existing pv" in item.get("title", "").lower()
+    ]
+    pv_answered, pv_opts, pv_ans_ev = _choice_answer_state(pv_radios)
+    pv_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _EXISTING_PV_RE.search(blob)]
+    if pv_answered:
+        if any(o == "yes" for o in pv_opts):
+            existing_items.append("existing PV system")
+            existing_refs.extend(it["id"] for it in pv_radios)
+            existing_ev.extend(pv_ans_ev + pv_photo_ev)
+    elif pv_photo_ev:
         existing_items.append("existing PV array")
         existing_refs.extend(_find_item_ids(checklist, "existing pv", "roof surface", hidden=hidden))
-    if any(_EXISTING_SOLAR_THERMAL_RE.search(blob) for _p, blob in photo_blobs):
+        existing_ev.extend(pv_photo_ev)
+
+    st_radios = [
+        item for _b, _s, item in visible_items
+        if item.get("type") == "Radio" and "solar thermal" in item.get("title", "").lower()
+    ]
+    st_answered, st_opts, st_ans_ev = _choice_answer_state(st_radios)
+    st_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _EXISTING_SOLAR_THERMAL_RE.search(blob)]
+    if st_answered:
+        if any(o == "yes" for o in st_opts):
+            existing_items.append("solar thermal system")
+            existing_refs.extend(it["id"] for it in st_radios)
+            existing_ev.extend(st_ans_ev + st_photo_ev)
+    elif st_photo_ev:
         existing_items.append("solar thermal collectors")
         existing_refs.extend(_find_item_ids(checklist, "solar thermal", hidden=hidden))
+        existing_ev.extend(st_photo_ev)
+
+    wb_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _EXISTING_WALLBOX_RE.search(blob)]
+    if wb_photo_ev:
+        existing_items.append("EV wallbox")
+        existing_refs.extend(_find_item_ids(checklist, "other customer wishes", "meter cabinet", hidden=hidden))
+        existing_ev.extend(wb_photo_ev)
+
     if existing_items:
         add_flag(
             "risk",
             f"Existing energy hardware detected ({', '.join(existing_items)}): account for roof space, grid registration, and main fuse load in system design.",
             existing_refs,
+            existing_ev,
         )
 
-    # 6. Heat pump outdoor distance / neighbour noise risk
+    # 6. Heat pump outdoor distance / neighbour noise risk (answer decides when set)
     dist_ids = _find_item_ids(checklist, "neighbouring buildings", hidden=hidden)
-    close_dist = False
-    for _b, _s, item in _iter_visible_items(checklist, hidden):
-        if item["id"] in dist_ids and any(
-            "< 5" in t or "5-10" in t for t in _selected_option_texts(item)
-        ):
-            close_dist = True
-    close_photo = any(_NEIGHBOUR_CLOSE_RE.search(blob) for _p, blob in photo_blobs)
-    if close_dist or close_photo:
-        outdoor_ids = dist_ids + _find_item_ids(checklist, "heat pump location outdoors", hidden=hidden)
+    dist_radios = [
+        item for _b, _s, item in visible_items
+        if item["id"] in dist_ids and item.get("type") == "Radio"
+    ]
+    dist_answered, dist_opts, dist_ev = _choice_answer_state(dist_radios)
+    close_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _NEIGHBOUR_CLOSE_RE.search(blob)]
+    outdoor_ids = dist_ids + _find_item_ids(checklist, "heat pump location outdoors", hidden=hidden)
+    if dist_answered:
+        if any("< 5" in t or "5-10" in t for t in dist_opts):
+            add_flag(
+                "risk",
+                "Close distance to neighbouring building (< 10 m): verify heat pump acoustic/noise compliance and airflow clearance.",
+                outdoor_ids,
+                dist_ev + close_photo_ev,
+            )
+    elif close_photo_ev:
         add_flag(
             "risk",
-            "Close distance to neighbouring building (< 10 m / narrow passage): verify heat pump acoustic/noise compliance and airflow clearance.",
+            "Close distance to neighbouring building (narrow passage): verify heat pump acoustic/noise compliance and airflow clearance.",
             outdoor_ids,
+            close_photo_ev,
         )
 
-    # 7. Hot water without storage tank (combi boiler / instantaneous only)
+    # 7. Hot water without storage tank (answer decides when set)
     hw_ids = _find_item_ids(checklist, "how is hot water supplied", hidden=hidden)
-    hw_no_tank = False
-    for _b, _s, item in _iter_visible_items(checklist, hidden):
-        if item["id"] in hw_ids:
-            opts = [t.lower() for t in _selected_option_texts(item)]
-            if opts and any("instantaneous" in o for o in opts) and not any("tank" in o for o in opts):
-                hw_no_tank = True
-    combi_photo = any(_COMBI_NO_TANK_RE.search(blob) for _p, blob in photo_blobs)
-    if hw_no_tank or combi_photo:
+    hw_items = [item for _b, _s, item in visible_items if item["id"] in hw_ids]
+    hw_answered, hw_opts, hw_ev = _choice_answer_state(hw_items)
+    combi_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _COMBI_NO_TANK_RE.search(blob)]
+    hw_ref_ids = hw_ids + _find_item_ids(checklist, "current heating system", "more information about the hot water", hidden=hidden)
+    if hw_answered:
+        if any("instantaneous" in o for o in hw_opts) and not any("tank" in o for o in hw_opts):
+            add_flag(
+                "risk",
+                "No existing hot-water storage tank (instantaneous heater only): heat pump installation will likely require a new hot water tank.",
+                hw_ref_ids,
+                hw_ev + combi_photo_ev,
+            )
+    elif combi_photo_ev:
         add_flag(
             "risk",
             "No existing hot-water storage tank (combi boiler / instantaneous heater only): heat pump installation will likely require a new hot water tank.",
-            hw_ids + _find_item_ids(checklist, "current heating system", "more information about the hot water", hidden=hidden),
+            hw_ref_ids,
+            combi_photo_ev,
         )
 
     # 8. Narrow access or low ceiling for heat pump indoor unit
-    access_text = transcript_blob + " ; " + " ; ".join(blob for _p, blob in photo_blobs)
-    if _ACCESS_CLEARANCE_RE.search(access_text):
-        access_ids = _find_item_ids(checklist, "narrowest and lowest passage", "anything else noticeable", hidden=hidden)
+    # Reads measurements from the passage answer (width < 80 cm or height < 2.00 m) and shows them in flag text.
+    passage_ids = _find_item_ids(checklist, "narrowest and lowest passage", hidden=hidden)
+    noticeable_ids = _find_item_ids(checklist, "anything else noticeable", hidden=hidden)
+    passage_items = [item for _b, _s, item in visible_items if item["id"] in passage_ids]
+    noticeable_items = [item for _b, _s, item in visible_items if item["id"] in noticeable_ids]
+
+    passage_values = [
+        str(it["result"]["value"]).strip()
+        for it in passage_items
+        if it.get("result")
+        and it["result"].get("status") != "missing"
+        and it["result"].get("value")
+        and str(it["result"]["value"]).strip().lower() != "not sure"
+    ]
+    passage_ev = [
+        ev
+        for it in passage_items
+        if it.get("result")
+        for ev in it["result"].get("evidence", [])
+    ]
+    noticeable_values = [
+        str(it["result"]["value"]).strip()
+        for it in noticeable_items
+        if it.get("result")
+        and it["result"].get("status") != "missing"
+        and it["result"].get("value")
+        and str(it["result"]["value"]).strip().lower() != "not sure"
+    ]
+    noticeable_ev = [
+        ev
+        for it in noticeable_items
+        if it.get("result")
+        for ev in it["result"].get("evidence", [])
+    ]
+
+    tight_measurements: list[str] = []
+    access_ev: list[dict[str, Any]] = []
+    low_ceiling_hit = False
+
+    if passage_values:
+        # Passage item answered: measurements in the answer decide passage tightness.
+        tight_measurements = extract_tight_passage_measurements(" ; ".join(passage_values))
+        if tight_measurements:
+            access_ev.extend(passage_ev)
+    else:
+        # Passage item unanswered: fall back to transcript facts.
+        all_tx = " ; ".join(
+            str(x)
+            for f in transcript_facts
+            for x in (f.get("fact", ""), f.get("proposed_text") or "")
+        )
+        tight_measurements = extract_tight_passage_measurements(all_tx)
+        if tight_measurements:
+            for f in transcript_facts:
+                blob = f"{f.get('fact', '')} {f.get('proposed_text') or ''}"
+                if extract_tight_passage_measurements(blob):
+                    access_ev.extend(f.get("evidence", []))
+
+    if noticeable_values:
+        if any(_LOW_CEILING_RE.search(v) for v in noticeable_values):
+            low_ceiling_hit = True
+            access_ev.extend(noticeable_ev)
+    else:
+        low_tx_ev = _matching_transcript_evidence(transcript_facts, _LOW_CEILING_RE)
+        low_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _LOW_CEILING_RE.search(blob)]
+        if low_tx_ev or low_photo_ev:
+            low_ceiling_hit = True
+            access_ev.extend(low_tx_ev + low_photo_ev)
+
+    if tight_measurements or low_ceiling_hit:
+        detail_parts = list(tight_measurements)
+        if low_ceiling_hit:
+            detail_parts.append("low ceiling / constrained boiler room")
         add_flag(
             "risk",
-            "Tight delivery access or low boiler-room ceiling detected: verify clearance for indoor unit and buffer tank (a lower-height tank may be required).",
-            access_ids,
+            f"Tight delivery access or clearance ({', '.join(detail_parts)}): verify clearance for indoor unit and buffer tank.",
+            passage_ids + noticeable_ids,
+            access_ev,
         )
 
-    # 9. Heritage / listed building risk
+    # 9. Heritage / listed building risk (answer decides when set)
     heritage_ids = _find_item_ids(checklist, "heritage protection", "listed", hidden=hidden)
-    heritage_yes = any(
-        any(t.lower() == "yes" for t in _selected_option_texts(item))
-        for _b, _s, item in _iter_visible_items(checklist, hidden)
-        if item["id"] in heritage_ids
-    )
-    if heritage_yes or any(_HERITAGE_RE.search(blob) for _p, blob in photo_blobs):
+    heritage_radios = [
+        item for _b, _s, item in visible_items
+        if item["id"] in heritage_ids and item.get("type") == "Radio"
+    ]
+    her_answered, her_opts, her_ev = _choice_answer_state(heritage_radios)
+    her_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _HERITAGE_RE.search(blob)]
+    her_refs = heritage_ids + _find_item_ids(checklist, "roof surface", hidden=hidden)
+    if her_answered:
+        if any(o == "yes" for o in her_opts):
+            add_flag(
+                "risk",
+                "Heritage-listed building (Denkmalschutz): check local monument-protection approval before planning PV.",
+                her_refs,
+                her_ev + her_photo_ev,
+            )
+    elif her_photo_ev:
         add_flag(
             "risk",
             "Potential heritage-listed building (Denkmalschutz / half-timbered facade): check local monument-protection approval before planning PV.",
-            heritage_ids + _find_item_ids(checklist, "roof surface", hidden=hidden),
+            her_refs,
+            her_photo_ev,
         )
 
-    # 10. Scaffolding obstruction
+    # 10. Scaffolding obstruction (answer decides when set)
     scaff_ids = _find_item_ids(checklist, "scaffolding", hidden=hidden)
-    scaff_no = any(
-        any(t.lower() == "no" for t in _selected_option_texts(item))
-        for _b, _s, item in _iter_visible_items(checklist, hidden)
+    scaff_radios = [
+        item for _b, _s, item in visible_items
         if item["id"] in scaff_ids and item.get("type") == "Radio"
-    )
-    if scaff_no or any(_SCAFFOLDING_BLOCKED_RE.search(blob) for _p, blob in photo_blobs):
+    ]
+    scaff_answered, scaff_opts, scaff_ev = _choice_answer_state(scaff_radios)
+    scaff_photo_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _SCAFFOLDING_BLOCKED_RE.search(blob)]
+    if scaff_answered:
+        if any(o == "no" for o in scaff_opts):
+            add_flag(
+                "risk",
+                "Scaffolding cannot be set up normally: review scaffolding access plan before installation.",
+                scaff_ids,
+                scaff_ev + scaff_photo_ev,
+            )
+    elif scaff_photo_ev:
         add_flag(
             "risk",
             "Scaffolding access constraint detected (conservatory, slope, or street permit needed): review scaffolding plan before installation.",
             scaff_ids,
+            scaff_photo_ev,
         )
 
     # 11. Conflict flags (one per item with status == "conflict")
-    for _b, _s, item in _iter_visible_items(checklist, hidden):
+    for _b, _s, item in visible_items:
         res = item.get("result")
         if res and res.get("status") == "conflict":
             note = res.get("note") or f"Conflicting evidence for '{item.get('title')}'."
-            add_flag("conflict", f"{item.get('title')}: {note}", [item["id"]])
+            add_flag("conflict", f"{item.get('title')}: {note}", [item["id"]], res.get("evidence", []))
 
-    # 12. Unusable photo quality flags
+    # 12. Unusable photo quality flags (filenames live in Flag.evidence, not Flag.text)
     bad_photos = [p for p in photo_results if p.get("quality") and p["quality"] != "ok"]
     if bad_photos:
         affected_ids: list[str] = []
-        descriptions = []
+        qualities: list[str] = []
+        bad_ev: list[dict[str, Any]] = []
         for p in bad_photos:
-            descriptions.append(f"{p['file']} ({p['quality']})")
+            q = str(p["quality"])
+            if q not in qualities:
+                qualities.append(q)
+            bad_ev.append({"kind": "photo", "file": p["file"]})
             for slot_id in p.get("slots", []):
                 iid = _item_id_for_slot(checklist, slot_id)
                 if iid and iid not in hidden:
@@ -358,25 +625,19 @@ def evaluate_domain_rules(
         affected_ids.extend(_find_item_ids(checklist, "photo quality check", hidden=hidden))
         add_flag(
             "missing",
-            f"Unusable photo quality detected ({', '.join(descriptions)}): retake required.",
+            f"Unusable photo quality detected ({', '.join(qualities)}): retake required.",
             affected_ids,
+            bad_ev,
         )
 
     # 13. Missing required answers & missing required photos (skip hidden conditional items)
-    solar_thermal_no = any(
-        item.get("type") == "Radio"
-        and "solar thermal" in item.get("title", "").lower()
-        and any(t.lower() == "no" for t in _selected_option_texts(item))
-        for _b, _s, item in _iter_visible_items(checklist, hidden)
-    )
+    solar_thermal_no = st_answered and not any(o == "yes" for o in st_opts)
     missing_field_titles: list[str] = []
     missing_field_ids: list[str] = []
     missing_photo_titles: list[str] = []
     missing_photo_ids: list[str] = []
 
-    for _b, _s, item in _iter_items(checklist):
-        if item["id"] in hidden:
-            continue
+    for _b, _s, item in visible_items:
         res = item.get("result")
         if not res:
             continue

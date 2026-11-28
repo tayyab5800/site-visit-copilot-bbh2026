@@ -1,6 +1,7 @@
 import copy
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from server.main import CHECKLIST_PATH, IMAGES_DIR, SAMPLE_PATH, app
@@ -9,6 +10,7 @@ client = TestClient(app)
 
 FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
 NON_FILLABLE_TYPES = {"Title", "Description", "Signature"}
+HAS_REONIC_IMAGES = IMAGES_DIR.is_dir() and any(IMAGES_DIR.glob("*.jpeg"))
 
 
 def test_health_and_cors() -> None:
@@ -22,6 +24,7 @@ def test_health_and_cors() -> None:
     assert "access-control-allow-origin" not in blocked.headers
 
 
+@pytest.mark.skipif(not CHECKLIST_PATH.is_file(), reason="data/reonic/ checklist not present")
 def test_post_visits_returns_empty_missing_checklist() -> None:
     res = client.post("/visits", json={})
     assert res.status_code == 200
@@ -81,6 +84,7 @@ def test_post_visits_returns_empty_missing_checklist() -> None:
     assert fetched.json() == body
 
 
+@pytest.mark.skipif(not SAMPLE_PATH.is_file(), reason="data/reonic/ sample visit not present")
 def test_get_sample_visit() -> None:
     res = client.get("/visits/sample")
     assert res.status_code == 200
@@ -88,6 +92,7 @@ def test_get_sample_visit() -> None:
     assert res.json() == expected
 
 
+@pytest.mark.skipif(not HAS_REONIC_IMAGES, reason="data/reonic/ images not present")
 def test_get_visit_photo_and_traversal_guard() -> None:
     sample_photo = next(IMAGES_DIR.glob("*.jpeg")).name
     res = client.get(f"/visits/sample/photos/{sample_photo}")

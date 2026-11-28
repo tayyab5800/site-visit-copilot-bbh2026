@@ -21,7 +21,7 @@ from server.pipeline.photos import (
 logger = logging.getLogger("pipeline.transcript")
 
 DEFAULT_CACHE_DIR = REPO_ROOT / "data" / ".cache" / "transcript_facts"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 QUESTION_TYPES = {"Radio", "Checkbox", "Freetext"}
 
 SpeakerRole = Literal["consultant", "homeowner", "unknown"]
@@ -197,14 +197,14 @@ def _build_prompt(
         "2. Every single fact MUST cite one or more exact [SEG <index>] indices and copy a verbatim quote from that segment.\n"
         "3. When the same question appears in multiple checklist blocks (e.g. Grid operator registration for both PV system and Heat pump), "
         "emit a fact for each matching Q-code.\n"
-        "4. Preserve disagreements, corrections, and changed minds: if the homeowner says one thing early and later changes their mind "
-        "(e.g. timeline ASAP vs 4-6 months), or guesses something that the consultant corrects (e.g. roof tile type, active meter count), "
-        "emit separate facts for each statement and explain the change/correction in 'note'.\n"
+        "4. Preserve disagreements, corrections, and changed minds: if a speaker revises an earlier preference or estimate later in the visit "
+        "(e.g. changing target schedule or system scope after hearing technical constraints), or the consultant corrects a homeowner's technical guess "
+        "(e.g. roof construction, electrical setup, or heating components), emit separate facts for each statement and explain the change/correction in 'note'.\n"
         "5. For Radio questions, pick the single matching option code in option_codes (e.g. ['O2']). "
         "For Checkbox questions, include all applicable option codes. For Freetext questions, put a concise grounded answer in proposed_text.\n"
-        "6. Also emit general planning/risk facts (item_code='') for critical domain issues not captured by a choice question "
-        "(e.g. old meter cabinet replacement cost/reason, low ceiling height or narrow doors, possible asbestos, shading/roof obstacles, "
-        "gas line kept for cooker, glare on meter photo, power of attorney not yet signed, missing 2.8.0 meter).\n\n"
+        "6. Also emit general planning/risk facts (item_code='') for critical domain issues not captured by a single choice question "
+        "(e.g. electrical panel or grid-connection constraints, tight access dimensions or ceiling height, suspected hazardous materials, "
+        "roof condition or shading, existing energy/utility installations, or open follow-up requirements).\n\n"
         + header
         + "Transcript:\n"
         + _format_transcript(segments)
@@ -269,15 +269,6 @@ def _ground_citation(
                     "time": cand_seg["timeSeconds"],
                     "quote": matched,
                 }
-
-    # 4. Fallback: if segment index is valid and non-empty, cite the full verbatim segment text
-    if 0 <= seg_idx < n and segments[seg_idx]["text"].strip():
-        return {
-            "kind": "transcript",
-            "segment": seg_idx,
-            "time": segments[seg_idx]["timeSeconds"],
-            "quote": segments[seg_idx]["text"].strip(),
-        }
 
     return None
 
