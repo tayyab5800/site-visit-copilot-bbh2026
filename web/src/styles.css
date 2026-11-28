@@ -1,17 +1,40 @@
 :root {
   color-scheme: light;
+  --brand-accent: #1d4ed8;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   line-height: 1.45;
   color: #0f172a;
   background: #f8fafc;
 }
 
-* {
-  box-sizing: border-box;
-}
-
 body {
   margin: 0;
+  accent-color: var(--brand-accent);
+}
+
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
+}
+
+* {
+  box-sizing: border-box;
 }
 
 .app-shell {
@@ -129,6 +152,29 @@ body {
   font-size: 0.86rem;
 }
 
+.btn-primary:disabled,
+.btn-secondary:disabled,
+.btn-ghost:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-ghost {
+  font: inherit;
+  background: transparent;
+  color: #475569;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 0.22rem 0.5rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
 .notice {
   margin: 0.75rem 0 0;
   padding: 0.5rem 0.75rem;
@@ -136,6 +182,51 @@ body {
   border-radius: 6px;
   font-size: 0.86rem;
   color: #334155;
+}
+
+.notice-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.progress-box {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+  color: #1e3a8a;
+}
+
+.progress-box progress {
+  width: 100%;
+  height: 8px;
+}
+
+@supports not (accent-color: #1d4ed8) {
+  .progress-box progress {
+    appearance: none;
+    border: none;
+    background: #cbd5e1;
+    border-radius: 4px;
+  }
+  .progress-box progress::-webkit-progress-bar {
+    background: #cbd5e1;
+    border-radius: 4px;
+  }
+  .progress-box progress::-webkit-progress-value {
+    background: var(--brand-accent);
+    border-radius: 4px;
+  }
+  .progress-box progress::-moz-progress-bar {
+    background: var(--brand-accent);
+    border-radius: 4px;
+  }
 }
 
 .banner-warn {
@@ -269,6 +360,22 @@ body {
 .flag-text {
   margin: 0 0 0.35rem;
   font-size: 0.9rem;
+}
+
+.flag-evidence {
+  margin-top: 0;
+  margin-bottom: 0.4rem;
+}
+
+.add-photo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.add-photo-btn.is-busy {
+  opacity: 0.6;
+  pointer-events: none;
 }
 
 .flag-links {
@@ -534,25 +641,46 @@ details[open] > .segment-summary::before {
   color: #475569;
 }
 
+.option-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
 .option-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
 }
 
 .option-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.84rem;
-  padding: 0.22rem 0.55rem;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+  padding: 0.3rem 0.65rem;
   border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  color: #475569;
+  border: 1px solid #cbd5e1;
+  color: #334155;
   background: #f8fafc;
+}
+
+.option-control {
+  cursor: pointer;
+  min-height: 36px;
+}
+
+.option-control input[type="radio"],
+.option-control input[type="checkbox"] {
+  margin: 0;
+  width: 1rem;
+  height: 1rem;
+  cursor: pointer;
 }
 
 .option-selected {
@@ -562,12 +690,41 @@ details[open] > .segment-summary::before {
   font-weight: 600;
 }
 
-.freetext-box p {
-  margin: 0;
-  font-size: 0.88rem;
-  background: #f8fafc;
+.freetext-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.freetext-input {
+  font: inherit;
+  font-size: max(1rem, 0.92em);
+  width: 100%;
   padding: 0.45rem 0.6rem;
+  border: 1px solid #94a3b8;
   border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.freetext-textarea {
+  field-sizing: content;
+  height: auto;
+  min-block-size: 2.5lh;
+  max-block-size: 10lh;
+  resize: vertical;
+}
+
+.freetext-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.unsaved-hint {
+  font-size: 0.78rem;
+  color: #b45309;
+  font-weight: 600;
 }
 
 .empty-text {

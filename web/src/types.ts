@@ -27,6 +27,7 @@ export type Flag = {
   level: FlagLevel;
   text: string;
   itemIds: string[];
+  evidence?: Evidence[];
   source?: string;
 };
 

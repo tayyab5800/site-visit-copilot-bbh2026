@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChecklistView } from "./components/ChecklistView";
 import { UploadForm } from "./components/UploadForm";
 import { FALLBACK_MOCK_VISIT } from "./mock";
@@ -8,23 +8,75 @@ const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, "") ||
   "http://localhost:8000";
 
+const POLL_INTERVAL_MS = 1500;
+
+async function readErrorDetail(res: Response): Promise<string> {
+  try {
+    const data = (await res.json()) as { detail?: string };
+    if (data && typeof data.detail === "string") {
+      return data.detail;
+    }
+  } catch {
+    // Ignore JSON parse errors and fall back to status text
+  }
+  return `HTTP ${res.status}`;
+}
+
 export function App() {
   const [visit, setVisit] = useState<VisitResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [usingFallback, setUsingFallback] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [analyzing, setAnalyzing] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const [savingItems, setSavingItems] = useState<Record<string, boolean>>({});
+  const [addingPhoto, setAddingPhoto] = useState(false);
+  const [liveNotice, setLiveNotice] = useState<string | null>(null);
+
+  const pollAbortRef = useRef<AbortController | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollAbortRef.current) {
+      pollAbortRef.current.abort();
+      pollAbortRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopPolling();
+    };
+  }, [stopPolling]);
+
+  useEffect(() => {
+    if (!analyzing) return;
+    setElapsedSeconds(0);
+    const id = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [analyzing]);
+
   const loadSample = useCallback(async () => {
+    stopPolling();
+    setAnalyzing(false);
+    setUploadStatus(null);
+    setUploadError(null);
     setLoading(true);
     setErrorMsg(null);
     try {
       const res = await fetch(`${API_BASE}/visits/sample`);
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+        throw new Error(await readErrorDetail(res));
       }
       const data = (await res.json()) as VisitResult;
       setVisit(data);
       setUsingFallback(false);
+      setLiveNotice("Loaded cached sample visit.");
     } catch (err) {
       const reason = err instanceof Error ? err.message : "network error";
       setErrorMsg(
@@ -35,11 +87,171 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [stopPolling]);
 
   useEffect(() => {
     void loadSample();
   }, [loadSample]);
+
+  const handleSubmitVisit = useCallback(
+    async (formData: FormData) => {
+      stopPolling();
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
+
+      setAnalyzing(true);
+      setUploadError(null);
+      setErrorMsg(null);
+      setUploadStatus("Uploading files and starting site-visit analysis…");
+
+      try {
+        const postRes = await fetch(`${API_BASE}/visits`, {
+          method: "POST",
+          body: formData,
+          signal: controller.signal,
+        });
+        if (!postRes.ok) {
+          throw new Error(await readErrorDetail(postRes));
+        }
+
+        const initial = (await postRes.json()) as
+          | VisitResult
+          | { visitId: string; status: string };
+
+        if ("checklist" in initial) {
+          setVisit(initial);
+          setUsingFallback(false);
+          setUploadStatus(`Visit ${initial.visitId} ready.`);
+          setAnalyzing(false);
+          return;
+        }
+
+        const visitId = initial.visitId;
+        setUploadStatus(
+          `Analyzing visit ${visitId.slice(0, 8)}… photo triage + transcript extraction running in background.`
+        );
+
+        while (!controller.signal.aborted) {
+          await new Promise<void>((resolve) => {
+            const timer = window.setTimeout(resolve, POLL_INTERVAL_MS);
+            controller.signal.addEventListener(
+              "abort",
+              () => {
+                window.clearTimeout(timer);
+                resolve();
+              },
+              { once: true }
+            );
+          });
+          if (controller.signal.aborted) return;
+
+          const pollRes = await fetch(
+            `${API_BASE}/visits/${encodeURIComponent(visitId)}`,
+            { signal: controller.signal }
+          );
+          if (pollRes.status === 202) {
+            continue;
+          }
+          if (!pollRes.ok) {
+            throw new Error(await readErrorDetail(pollRes));
+          }
+          const completed = (await pollRes.json()) as VisitResult;
+          setVisit(completed);
+          setUsingFallback(false);
+          setUploadStatus(
+            `Analysis complete (${completed.photos.length} photos, ${completed.flags.length} flags).`
+          );
+          setLiveNotice("New visit analysis complete.");
+          setAnalyzing(false);
+          return;
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        const reason = err instanceof Error ? err.message : "network error";
+        setUploadError(`Visit analysis failed: ${reason}`);
+        setUploadStatus(null);
+        setAnalyzing(false);
+      } finally {
+        if (pollAbortRef.current === controller) {
+          pollAbortRef.current = null;
+        }
+      }
+    },
+    [stopPolling]
+  );
+
+  const handlePatchItem = useCallback(
+    async (itemId: string, value: unknown) => {
+      if (!visit || usingFallback) return;
+      setSavingItems((prev) => ({ ...prev, [itemId]: true }));
+      setErrorMsg(null);
+      try {
+        const res = await fetch(
+          `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/items/${encodeURIComponent(itemId)}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ value }),
+          }
+        );
+        if (!res.ok) {
+          throw new Error(await readErrorDetail(res));
+        }
+        const updated = (await res.json()) as VisitResult;
+        setVisit(updated);
+        setLiveNotice(
+          `Saved installer override (${updated.flags.length} active flags).`
+        );
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "network error";
+        setErrorMsg(`Could not save change: ${reason}`);
+      } finally {
+        setSavingItems((prev) => {
+          const next = { ...prev };
+          delete next[itemId];
+          return next;
+        });
+      }
+    },
+    [visit, usingFallback]
+  );
+
+  const handleAddPhotos = useCallback(
+    async (files: File[]) => {
+      if (!visit || usingFallback || files.length === 0) return;
+      setAddingPhoto(true);
+      setErrorMsg(null);
+      try {
+        const formData = new FormData();
+        for (const f of files) {
+          formData.append("photos", f);
+        }
+        const res = await fetch(
+          `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/photos`,
+          {
+            method: "POST",
+            body: formData,
+          }
+        );
+        if (!res.ok) {
+          throw new Error(await readErrorDetail(res));
+        }
+        const updated = (await res.json()) as VisitResult;
+        setVisit(updated);
+        setLiveNotice(
+          `Added ${files.length} photo(s) and refreshed checklist (${updated.flags.length} active flags).`
+        );
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "network error";
+        setErrorMsg(`Could not add photo: ${reason}`);
+      } finally {
+        setAddingPhoto(false);
+      }
+    },
+    [visit, usingFallback]
+  );
 
   return (
     <div className="app-shell">
@@ -61,23 +273,47 @@ export function App() {
       </header>
 
       <main className="app-main">
-        <UploadForm />
+        <UploadForm
+          onSubmitVisit={handleSubmitVisit}
+          analyzing={analyzing}
+          elapsedSeconds={elapsedSeconds}
+          statusMessage={uploadStatus}
+          errorMessage={uploadError}
+        />
 
         {errorMsg && (
           <div className="banner-warn" role="alert">
             <span>{errorMsg}</span>
-            <button type="button" className="btn-secondary" onClick={loadSample}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={loadSample}
+            >
               Retry
             </button>
           </div>
         )}
+
+        <span className="visually-hidden" role="status" aria-live="polite">
+          {liveNotice ?? ""}
+        </span>
 
         {loading && !visit ? (
           <section className="card">
             <p>Loading visit from {API_BASE}/visits/sample…</p>
           </section>
         ) : (
-          visit && <ChecklistView visit={visit} apiBase={API_BASE} />
+          visit && (
+            <ChecklistView
+              visit={visit}
+              apiBase={API_BASE}
+              disabled={usingFallback}
+              savingItems={savingItems}
+              addingPhoto={addingPhoto}
+              onPatchItem={handlePatchItem}
+              onAddPhotos={handleAddPhotos}
+            />
+          )
         )}
       </main>
     </div>

@@ -12,11 +12,33 @@ export const FALLBACK_MOCK_VISIT: VisitResult = {
       level: "risk",
       text: "Sample electrical panel risk flag (offline fallback preview).",
       itemIds: ["mock-item-panel"],
+      evidence: [
+        {
+          kind: "transcript",
+          segment: 18,
+          time: 145,
+          quote: "The old distribution board needs to be replaced.",
+        },
+      ],
     },
     {
       level: "conflict",
       text: "Sample timeline conflict between early and late statements.",
       itemIds: ["mock-item-timeline"],
+      evidence: [
+        {
+          kind: "transcript",
+          segment: 4,
+          time: 32,
+          quote: "We would like to start right away.",
+        },
+        {
+          kind: "transcript",
+          segment: 42,
+          time: 410,
+          quote: "Actually next spring makes more sense.",
+        },
+      ],
     },
     {
       level: "missing",

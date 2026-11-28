@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import type {
   ChecklistItem,
   Evidence,
@@ -10,6 +17,11 @@ import type {
 type Props = {
   visit: VisitResult;
   apiBase: string;
+  disabled?: boolean;
+  savingItems: Record<string, boolean>;
+  addingPhoto: boolean;
+  onPatchItem: (itemId: string, value: unknown) => Promise<void>;
+  onAddPhotos: (files: File[]) => Promise<void>;
 };
 
 type StatusFilter = "all" | ItemStatus;
@@ -46,13 +58,116 @@ function isFillable(
   );
 }
 
-export function ChecklistView({ visit, apiBase }: Props) {
+type FreetextEditorProps = {
+  itemId: string;
+  title: string;
+  value: string;
+  rows?: number;
+  isSingleLine?: boolean;
+  disabled: boolean;
+  saving: boolean;
+  onSave: (value: string) => Promise<void>;
+};
+
+function FreetextEditor({
+  itemId,
+  title,
+  value,
+  rows,
+  isSingleLine,
+  disabled,
+  saving,
+  onSave,
+}: FreetextEditorProps) {
+  const [draft, setDraft] = useState(value);
+  const inputId = useId();
+
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  const isDirty = draft.trim() !== value.trim();
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled || saving) return;
+    await onSave(draft);
+  }
+
+  return (
+    <form className="freetext-form" onSubmit={handleSubmit}>
+      <label htmlFor={inputId} className="visually-hidden">
+        {title}
+      </label>
+      {isSingleLine ? (
+        <input
+          id={inputId}
+          name={`freetext-${itemId}`}
+          type="text"
+          className="freetext-input"
+          value={draft}
+          placeholder="Enter answer…"
+          disabled={disabled || saving}
+          enterKeyHint="done"
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      ) : (
+        <textarea
+          id={inputId}
+          name={`freetext-${itemId}`}
+          className="freetext-input freetext-textarea"
+          rows={rows ?? 2}
+          value={draft}
+          placeholder="Enter answer…"
+          disabled={disabled || saving}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      )}
+      <div className="freetext-actions">
+        <button
+          type="submit"
+          className="btn-secondary"
+          disabled={disabled || saving}
+        >
+          {saving ? "Saving…" : "Save"}
+        </button>
+        {value.trim() !== "" && (
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={disabled || saving}
+            onClick={() => {
+              setDraft("");
+              void onSave("");
+            }}
+          >
+            Clear
+          </button>
+        )}
+        {isDirty && !saving && <span className="unsaved-hint">Unsaved</span>}
+      </div>
+    </form>
+  );
+}
+
+export function ChecklistView({
+  visit,
+  apiBase,
+  disabled = false,
+  savingItems,
+  addingPhoto,
+  onPatchItem,
+  onAddPhotos,
+}: Props) {
   const [filter, setFilter] = useState<StatusFilter>("all");
-  const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null);
+  const [highlightedItemId, setHighlightedItemId] = useState<string | null>(
+    null
+  );
   const [previewPhoto, setPreviewPhoto] = useState<PhotoInfo | null>(null);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const dialogTitleId = useId();
+  const addPhotoInputId = useId();
 
   const photoByFile = useMemo(() => {
     const map = new Map<string, PhotoInfo>();
@@ -158,9 +273,7 @@ export function ChecklistView({ visit, apiBase }: Props) {
 
   function openPhotoPreview(file: string) {
     const known = photoByFile.get(file);
-    setPreviewPhoto(
-      known ?? { file, shows: file, quality: "ok", slots: [] }
-    );
+    setPreviewPhoto(known ?? { file, shows: file, quality: "ok", slots: [] });
   }
 
   function jumpToItem(itemId: string) {
@@ -181,12 +294,12 @@ export function ChecklistView({ visit, apiBase }: Props) {
     });
   }
 
-  function renderEvidenceChip(ev: Evidence, idx: number) {
+  function renderEvidenceChip(ev: Evidence, idx: number, prefix = "ev") {
     if (ev.kind === "photo") {
       const info = photoByFile.get(ev.file);
       return (
         <button
-          key={`ev-photo-${ev.file}-${idx}`}
+          key={`${prefix}-photo-${ev.file}-${idx}`}
           type="button"
           className="chip chip-photo"
           onClick={() => openPhotoPreview(ev.file)}
@@ -202,7 +315,10 @@ export function ChecklistView({ visit, apiBase }: Props) {
     }
 
     return (
-      <span key={`ev-tx-${ev.segment}-${idx}`} className="chip chip-transcript">
+      <span
+        key={`${prefix}-tx-${ev.segment}-${idx}`}
+        className="chip chip-transcript"
+      >
         <span className="chip-meta">
           Seg #{ev.segment} · {formatTime(ev.time)}
         </span>
@@ -251,6 +367,7 @@ export function ChecklistView({ visit, apiBase }: Props) {
     const res = item.result;
     const status: ItemStatus = res?.status ?? "missing";
     const confidencePct = res ? Math.round(res.confidence * 100) : 0;
+    const isSaving = Boolean(savingItems[item.id]);
 
     return (
       <div className="item-fillable">
@@ -262,6 +379,7 @@ export function ChecklistView({ visit, apiBase }: Props) {
             )}
           </div>
           <div className="item-badges">
+            {isSaving && <span className="pill pill-warn">Saving…</span>}
             <span className={`status-badge status-${status}`}>
               {STATUS_LABELS[status]}
             </span>
@@ -272,55 +390,117 @@ export function ChecklistView({ visit, apiBase }: Props) {
         </div>
 
         {item.type === "Radio" && (
-          <ul className="option-list">
-            {item.parts.map((part) => {
-              const selected = res?.value === part.id;
-              return (
-                <li
-                  key={part.id}
-                  className={selected ? "option-pill option-selected" : "option-pill"}
+          <fieldset
+            className="option-fieldset"
+            disabled={disabled || isSaving}
+          >
+            <legend className="visually-hidden">{item.title}</legend>
+            <div className="option-list">
+              {item.parts.map((part) => {
+                const selected = res?.value === part.id;
+                const inputId = `radio-${item.id}-${part.id}`;
+                return (
+                  <label
+                    key={part.id}
+                    htmlFor={inputId}
+                    className={
+                      selected
+                        ? "option-pill option-control option-selected"
+                        : "option-pill option-control"
+                    }
+                  >
+                    <input
+                      id={inputId}
+                      type="radio"
+                      name={`radio-${item.id}`}
+                      value={part.id}
+                      checked={selected}
+                      onChange={() => {
+                        void onPatchItem(item.id, part.id);
+                      }}
+                    />
+                    <span>{part.text}</span>
+                  </label>
+                );
+              })}
+              {typeof res?.value === "string" && res.value !== "" && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={disabled || isSaving}
+                  onClick={() => {
+                    void onPatchItem(item.id, null);
+                  }}
                 >
-                  <span aria-hidden="true">{selected ? "●" : "○"}</span>
-                  <span>{part.text}</span>
-                </li>
-              );
-            })}
-          </ul>
+                  Clear
+                </button>
+              )}
+            </div>
+          </fieldset>
         )}
 
         {item.type === "Checkbox" && (
-          <ul className="option-list">
-            {item.parts.map((part) => {
-              const checked =
-                Array.isArray(res?.value) && res.value.includes(part.id);
-              return (
-                <li
-                  key={part.id}
-                  className={checked ? "option-pill option-selected" : "option-pill"}
-                >
-                  <span aria-hidden="true">{checked ? "☑" : "☐"}</span>
-                  <span>{part.text}</span>
-                </li>
-              );
-            })}
-          </ul>
+          <fieldset
+            className="option-fieldset"
+            disabled={disabled || isSaving}
+          >
+            <legend className="visually-hidden">{item.title}</legend>
+            <div className="option-list">
+              {item.parts.map((part) => {
+                const current = Array.isArray(res?.value) ? res.value : [];
+                const checked = current.includes(part.id);
+                const inputId = `cb-${item.id}-${part.id}`;
+                return (
+                  <label
+                    key={part.id}
+                    htmlFor={inputId}
+                    className={
+                      checked
+                        ? "option-pill option-control option-selected"
+                        : "option-pill option-control"
+                    }
+                  >
+                    <input
+                      id={inputId}
+                      type="checkbox"
+                      name={`cb-${item.id}`}
+                      value={part.id}
+                      checked={checked}
+                      onChange={() => {
+                        const next = checked
+                          ? current.filter((id) => id !== part.id)
+                          : [...current, part.id];
+                        void onPatchItem(item.id, next);
+                      }}
+                    />
+                    <span>{part.text}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
         )}
 
         {item.type === "Freetext" && (
-          <div className="freetext-box">
-            {typeof res?.value === "string" && res.value.trim() ? (
-              <p>{res.value}</p>
-            ) : (
-              <p className="empty-text">Not answered yet.</p>
-            )}
-          </div>
+          <FreetextEditor
+            itemId={item.id}
+            title={item.title}
+            value={typeof res?.value === "string" ? res.value : ""}
+            rows={item.rows}
+            isSingleLine={item.isSingleLine}
+            disabled={disabled}
+            saving={isSaving}
+            onSave={(nextVal) => onPatchItem(item.id, nextVal)}
+          />
         )}
 
         {item.type === "Image" && (
           <div className="slot-grid">
             {item.parts.map((part) => {
               const slotMap =
-                res?.value && !Array.isArray(res.value) && typeof res.value === "object"
+                res?.value &&
+                !Array.isArray(res.value) &&
+                typeof res.value === "object"
                   ? (res.value as Record<string, string[]>)
                   : {};
               const files = slotMap[part.id] ?? [];
@@ -350,7 +530,9 @@ export function ChecklistView({ visit, apiBase }: Props) {
                             />
                             <span className="thumb-caption">
                               {info && info.quality !== "ok" && (
-                                <span className={`quality-tag quality-${info.quality}`}>
+                                <span
+                                  className={`quality-tag quality-${info.quality}`}
+                                >
                                   {info.quality}
                                 </span>
                               )}
@@ -371,7 +553,9 @@ export function ChecklistView({ visit, apiBase }: Props) {
 
         {res && res.evidence.length > 0 && (
           <div className="evidence-row" aria-label="Evidence">
-            {res.evidence.map((ev, idx) => renderEvidenceChip(ev, idx))}
+            {res.evidence.map((ev, idx) =>
+              renderEvidenceChip(ev, idx, `item-${item.id}`)
+            )}
           </div>
         )}
       </div>
@@ -400,7 +584,11 @@ export function ChecklistView({ visit, apiBase }: Props) {
           </span>
         </div>
 
-        <div className="filter-row" role="group" aria-label="Filter items by status">
+        <div
+          className="filter-row"
+          role="group"
+          aria-label="Filter items by status"
+        >
           {(
             [
               ["all", `All (${totalFillable})`],
@@ -423,7 +611,7 @@ export function ChecklistView({ visit, apiBase }: Props) {
         </div>
       </section>
 
-      {/* Flags panel */}
+      {/* Flags panel with evidence chips */}
       <section className="card flags-card" aria-labelledby="flags-heading">
         <div className="section-head">
           <h2 id="flags-heading">Flags ({visit.flags.length})</h2>
@@ -433,34 +621,49 @@ export function ChecklistView({ visit, apiBase }: Props) {
         ) : (
           <ul className="flag-list">
             {visit.flags.map((flag, idx) => (
-              <li key={`${flag.level}-${idx}`} className={`flag-row flag-${flag.level}`}>
+              <li
+                key={`${flag.level}-${idx}`}
+                className={`flag-row flag-${flag.level}`}
+              >
                 <span className={`flag-badge flag-badge-${flag.level}`}>
                   {flag.level}
                 </span>
                 <div className="flag-content">
                   <p className="flag-text">{flag.text}</p>
-                  <div className="flag-links">
-                    {flag.itemIds.map((iid) => (
-                      <button
-                        key={iid}
-                        type="button"
-                        className="jump-link"
-                        onClick={() => jumpToItem(iid)}
-                      >
-                        {itemTitleById.get(iid) ?? iid}
-                      </button>
-                    ))}
-                    {flag.source && (
-                      <a
-                        href={flag.source}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="source-link"
-                      >
-                        Source
-                      </a>
-                    )}
-                  </div>
+                  {flag.evidence && flag.evidence.length > 0 && (
+                    <div
+                      className="evidence-row flag-evidence"
+                      aria-label="Flag evidence"
+                    >
+                      {flag.evidence.map((ev, eIdx) =>
+                        renderEvidenceChip(ev, eIdx, `flag-${idx}`)
+                      )}
+                    </div>
+                  )}
+                  {(flag.itemIds.length > 0 || flag.source) && (
+                    <div className="flag-links">
+                      {flag.itemIds.map((iid) => (
+                        <button
+                          key={iid}
+                          type="button"
+                          className="jump-link"
+                          onClick={() => jumpToItem(iid)}
+                        >
+                          {itemTitleById.get(iid) ?? iid}
+                        </button>
+                      ))}
+                      {flag.source && (
+                        <a
+                          href={flag.source}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="source-link"
+                        >
+                          Source
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
               </li>
             ))}
@@ -468,39 +671,74 @@ export function ChecklistView({ visit, apiBase }: Props) {
         )}
       </section>
 
-      {/* Triaged photos gallery */}
-      {visit.photos.length > 0 && (
+      {/* Triaged photos gallery + incremental add-photo control */}
+      {(visit.photos.length > 0 || !disabled) && (
         <section className="card photos-card" aria-labelledby="photos-heading">
           <div className="section-head">
             <h2 id="photos-heading">Triaged Photos ({visit.photos.length})</h2>
-          </div>
-          <div className="photo-strip">
-            {visit.photos.map((photo) => (
-              <button
-                key={photo.file}
-                type="button"
-                className="photo-tile"
-                onClick={() => setPreviewPhoto(photo)}
+            {!disabled && (
+              <label
+                htmlFor={addPhotoInputId}
+                className={
+                  addingPhoto
+                    ? "btn-secondary add-photo-btn is-busy"
+                    : "btn-secondary add-photo-btn"
+                }
               >
-                <img
-                  src={photoUrl(apiBase, visit.visitId, photo.file)}
-                  alt={photo.shows}
-                  loading="lazy"
+                <input
+                  id={addPhotoInputId}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="visually-hidden"
+                  disabled={addingPhoto}
+                  onChange={(e) => {
+                    const selected = Array.from(e.target.files ?? []);
+                    e.target.value = "";
+                    if (selected.length > 0) {
+                      void onAddPhotos(selected);
+                    }
+                  }}
                 />
-                <div className="photo-tile-body">
-                  <div className="photo-tile-tags">
-                    <span className={`quality-tag quality-${photo.quality}`}>
-                      {photo.quality}
-                    </span>
-                    <span className="pill pill-muted">
-                      {photo.slots.length} slot{photo.slots.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                  <p className="photo-shows">{photo.shows}</p>
-                </div>
-              </button>
-            ))}
+                <span>{addingPhoto ? "Triaging photo…" : "+ Add photo"}</span>
+              </label>
+            )}
           </div>
+          {visit.photos.length === 0 ? (
+            <p className="empty-text">
+              No photos attached yet. Use “+ Add photo” to triage one into the
+              checklist.
+            </p>
+          ) : (
+            <div className="photo-strip">
+              {visit.photos.map((photo) => (
+                <button
+                  key={photo.file}
+                  type="button"
+                  className="photo-tile"
+                  onClick={() => setPreviewPhoto(photo)}
+                >
+                  <img
+                    src={photoUrl(apiBase, visit.visitId, photo.file)}
+                    alt={photo.shows}
+                    loading="lazy"
+                  />
+                  <div className="photo-tile-body">
+                    <div className="photo-tile-tags">
+                      <span className={`quality-tag quality-${photo.quality}`}>
+                        {photo.quality}
+                      </span>
+                      <span className="pill pill-muted">
+                        {photo.slots.length} slot
+                        {photo.slots.length === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    <p className="photo-shows">{photo.shows}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -534,7 +772,8 @@ export function ChecklistView({ visit, apiBase }: Props) {
               <summary className="block-summary">
                 <span className="block-name">{block.name}</span>
                 <span className="pill pill-muted">
-                  {visibleSegments.reduce((acc, s) => acc + s.items.length, 0)} items
+                  {visibleSegments.reduce((acc, s) => acc + s.items.length, 0)}{" "}
+                  items
                 </span>
               </summary>
 
