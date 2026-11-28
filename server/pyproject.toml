@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
     "google-genai>=2.25.0",
+    "python-multipart>=0.0.34",
     "uvicorn>=0.32.0",
 ]
 
