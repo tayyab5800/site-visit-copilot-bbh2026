@@ -7,6 +7,11 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from server.pipeline.concepts import (
+    heuristic_checklist_concepts,
+    load_cached_concepts,
+    map_checklist_concepts,
+)
 from server.pipeline.photos import (
     DEFAULT_MODEL,
     REPO_ROOT,
@@ -23,7 +28,7 @@ from server.pipeline.rules import (
     _SCAFFOLDING_BLOCKED_RE,
     evaluate_domain_rules,
 )
-from server.pipeline.transcript import extract_transcript_facts
+from server.pipeline.transcript import extract_checklist_questions, extract_transcript_facts
 
 logger = logging.getLogger("pipeline.resolve")
 
@@ -40,6 +45,7 @@ def _cap_agreed(a: float, b: float, boost: float = 0.05) -> float:
     base = max(_cap_single(a), _cap_single(b))
     return round(min(MAX_AGREED_CONFIDENCE, base + boost), 2)
 
+
 _MODERN_CABINET_RE = re.compile(
     r"\b(modern\s+[^\n]{0,20}(?:meter\s+cabinet|din[-\s]?rail)|spare\s+(?:meter\s+bay|din[-\s]?rail|space)|"
     r"replacement\s+not\s+needed)\b",
@@ -51,19 +57,11 @@ _GOOD_SCAFFOLDING_RE = re.compile(
 )
 
 
-def _part_id_by_text(item: dict[str, Any], *needles: str) -> str | None:
-    for part in item.get("parts", []):
-        text = part.get("text", "").lower()
-        if any(n.lower() in text for n in needles):
-            return part["id"]
-    return None
-
-
-def _exact_part_id(item: dict[str, Any], label: str) -> str | None:
-    target = label.strip().lower()
-    for part in item.get("parts", []):
-        if part.get("text", "").strip().lower() == target:
-            return part["id"]
+def _first_valid_part(item: dict[str, Any], candidate_part_ids: list[str]) -> str | None:
+    valid = {p["id"] for p in item.get("parts", [])}
+    for pid in candidate_part_ids:
+        if pid in valid:
+            return pid
     return None
 
 
@@ -72,30 +70,33 @@ def _photo_text(photo: dict[str, Any]) -> str:
 
 
 def _photos_for_slots(photo_results: list[dict[str, Any]], slot_ids: set[str]) -> list[dict[str, Any]]:
+    if not slot_ids:
+        return []
     return [p for p in photo_results if any(s in slot_ids for s in p.get("slots", []))]
 
 
 def _infer_photo_candidate(
     item: dict[str, Any],
     photo_results: list[dict[str, Any]],
-    all_image_slots_by_keyword: dict[str, set[str]],
+    concepts: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """Derive a structured photo-based candidate value for photo-observable Radio/Checkbox items."""
-    title = item.get("title", "").lower()
+    """Derive a structured photo-based candidate value using concept_map IDs instead of English titles."""
+    iid = item["id"]
     itype = item.get("type")
+    slots = concepts.get("photo_slots") or {}
 
     # 1. Roof tile type (Radio)
-    if itype == "Radio" and "tile type" in title:
-        roof_slots = all_image_slots_by_keyword.get("roof", set())
+    tile_c = concepts.get("tile_type") or {}
+    if itype == "Radio" and iid in tile_c.get("item_ids", []):
+        tile_slots = set(slots.get("roof_tile", []))
+        cover_slots = set(slots.get("roof_cover", []))
+        exclude_slots = set(slots.get("roof_exclude", []))
+        roof_slots = tile_slots | cover_slots | exclude_slots
         roof_photos = _photos_for_slots(photo_results, roof_slots) or [
             p for p in photo_results if "tile" in _photo_text(p).lower() or "roof" in _photo_text(p).lower()
         ]
-        # Prefer close-up tile photos > covered roof photos.
-        # Do not fall through to excluded-only roof photos (e.g. an asbestos shed/annex
-        # marked 'not to cover') when covered roof photos are present; rules.py still
-        # evaluates asbestos risk across every uploaded photo.
-        tile_slots = all_image_slots_by_keyword.get("roof_tile", set())
-        cover_slots = all_image_slots_by_keyword.get("roof_cover", set())
+        # Prefer close-up tile photos > covered roof photos; avoid excluded-only roof photos
+        # (e.g. an asbestos annex marked 'not to cover') when covered roof photos are present.
         ok_roof_photos = [p for p in roof_photos if p.get("quality") == "ok"]
         primary_roof_photos = [
             p for p in ok_roof_photos if any(s in tile_slots or s in cover_slots for s in p.get("slots", []))
@@ -109,15 +110,15 @@ def _infer_photo_candidate(
             blob = _photo_text(p).lower()
             pid: str | None = None
             if "beaver" in blob or "biberschwanz" in blob:
-                pid = _part_id_by_text(item, "beaver")
+                pid = _first_valid_part(item, tile_c.get("beaver_tail_part_ids", []))
             elif "frankfurt" in blob or "frankfurter" in blob:
-                pid = _part_id_by_text(item, "frankfurt")
+                pid = _first_valid_part(item, tile_c.get("frankfurt_pan_part_ids", []))
             elif "flat tile" in blob or "flachziegel" in blob:
-                pid = _part_id_by_text(item, "flat")
+                pid = _first_valid_part(item, tile_c.get("flat_tile_part_ids", []))
             elif "pantile" in blob or "hollow pan" in blob:
-                pid = _part_id_by_text(item, "pantile", "hollow")
+                pid = _first_valid_part(item, tile_c.get("pantile_part_ids", []))
             elif _ASBESTOS_RE.search(blob) or "flat gravel" in blob or "flat roof" in blob:
-                pid = _part_id_by_text(item, "other")
+                pid = _first_valid_part(item, tile_c.get("other_part_ids", []))
             if pid:
                 return {
                     "part_ids": [pid],
@@ -127,13 +128,14 @@ def _infer_photo_candidate(
                 }
 
     # 2. Meter cabinet replacement (Radio)
-    if itype == "Radio" and "meter cabinet" in title and "replacement" in title:
-        cab_slots = all_image_slots_by_keyword.get("meter_cabinet", set())
+    cab_c = concepts.get("meter_cabinet_replacement") or {}
+    if itype == "Radio" and iid in cab_c.get("item_ids", []):
+        cab_slots = set(slots.get("meter_cabinet", []))
         cab_photos = [p for p in _photos_for_slots(photo_results, cab_slots) if p.get("quality") == "ok"]
         for p in cab_photos:
             blob = _photo_text(p)
             if _OLD_CABINET_RE.search(blob):
-                pid = _exact_part_id(item, "yes")
+                pid = _first_valid_part(item, cab_c.get("yes_part_ids", []))
                 if pid:
                     return {
                         "part_ids": [pid],
@@ -144,7 +146,7 @@ def _infer_photo_candidate(
         for p in cab_photos:
             blob = _photo_text(p)
             if _MODERN_CABINET_RE.search(blob):
-                pid = _exact_part_id(item, "no")
+                pid = _first_valid_part(item, cab_c.get("no_part_ids", []))
                 if pid:
                     return {
                         "part_ids": [pid],
@@ -153,14 +155,15 @@ def _infer_photo_candidate(
                         "summary": "Photo shows modern meter cabinet with spare space.",
                     }
 
-    # 3. Can scaffolding be put up? (Radio)
-    if itype == "Radio" and "scaffolding" in title:
-        scaff_slots = all_image_slots_by_keyword.get("scaffolding", set())
+    # 3. Scaffolding feasibility (Radio)
+    scaff_c = concepts.get("scaffolding") or {}
+    if itype == "Radio" and iid in scaff_c.get("item_ids", []):
+        scaff_slots = set(slots.get("scaffolding", []))
         scaff_photos = [p for p in _photos_for_slots(photo_results, scaff_slots) if p.get("quality") == "ok"]
         for p in scaff_photos:
             blob = _photo_text(p)
             if _SCAFFOLDING_BLOCKED_RE.search(blob):
-                pid = _exact_part_id(item, "no")
+                pid = _first_valid_part(item, scaff_c.get("no_part_ids", []))
                 if pid:
                     return {
                         "part_ids": [pid],
@@ -171,7 +174,7 @@ def _infer_photo_candidate(
         for p in scaff_photos:
             blob = _photo_text(p)
             if _GOOD_SCAFFOLDING_RE.search(blob):
-                pid = _exact_part_id(item, "yes")
+                pid = _first_valid_part(item, scaff_c.get("yes_part_ids", []))
                 if pid:
                     return {
                         "part_ids": [pid],
@@ -180,9 +183,10 @@ def _infer_photo_candidate(
                         "summary": "Photo shows clear ground along the facade for scaffolding.",
                     }
 
-    # 4. Is there a solar thermal system? (Radio)
-    if itype == "Radio" and "solar thermal" in title:
-        st_slots = all_image_slots_by_keyword.get("solar_thermal", set())
+    # 4. Existing solar thermal system (Radio)
+    st_c = concepts.get("solar_thermal") or {}
+    if itype == "Radio" and iid in st_c.get("item_ids", []):
+        st_slots = set(slots.get("solar_thermal", []))
         st_photos = [
             p
             for p in photo_results
@@ -190,7 +194,7 @@ def _infer_photo_candidate(
             and (any(s in st_slots for s in p.get("slots", [])) or _EXISTING_SOLAR_THERMAL_RE.search(_photo_text(p)))
         ]
         if st_photos:
-            pid = _exact_part_id(item, "yes")
+            pid = _first_valid_part(item, st_c.get("yes_part_ids", []))
             if pid:
                 return {
                     "part_ids": [pid],
@@ -200,14 +204,15 @@ def _infer_photo_candidate(
                 }
 
     # 5. Existing PV system (Radio)
-    if itype == "Radio" and "existing pv" in title:
+    pv_c = concepts.get("existing_pv") or {}
+    if itype == "Radio" and iid in pv_c.get("item_ids", []):
         pv_photos = [
             p
             for p in photo_results
             if p.get("quality") == "ok" and _EXISTING_PV_RE.search(_photo_text(p))
         ]
         if pv_photos:
-            pid = _exact_part_id(item, "yes")
+            pid = _first_valid_part(item, pv_c.get("yes_part_ids", []))
             if pid:
                 return {
                     "part_ids": [pid],
@@ -217,14 +222,15 @@ def _infer_photo_candidate(
                 }
 
     # 6. Heritage / listed building (Radio) — strong visual cue only (Fachwerkhaus)
-    if itype == "Radio" and ("listed" in title or "heritage" in title):
+    her_c = concepts.get("heritage") or {}
+    if itype == "Radio" and iid in her_c.get("item_ids", []):
         heritage_photos = [
             p
             for p in photo_results
             if p.get("quality") == "ok" and _HERITAGE_RE.search(_photo_text(p))
         ]
         if heritage_photos:
-            pid = _exact_part_id(item, "yes")
+            pid = _first_valid_part(item, her_c.get("yes_part_ids", []))
             if pid:
                 return {
                     "part_ids": [pid],
@@ -234,15 +240,18 @@ def _infer_photo_candidate(
                 }
 
     # 7. Distance to neighbouring buildings (Radio) — flag obvious <5m narrow alley
-    if itype == "Radio" and "neighbouring buildings" in title:
-        out_slots = all_image_slots_by_keyword.get("hp_outdoor", set())
+    nd_c = concepts.get("neighbour_distance") or {}
+    if itype == "Radio" and iid in nd_c.get("item_ids", []):
+        out_slots = set(slots.get("hp_outdoor", []))
         close_photos = [
             p
             for p in _photos_for_slots(photo_results, out_slots)
             if p.get("quality") == "ok" and _NEIGHBOUR_CLOSE_RE.search(_photo_text(p))
         ]
         if close_photos:
-            pid = _part_id_by_text(item, "< 5")
+            pid = _first_valid_part(item, nd_c.get("under_5m_part_ids", [])) or _first_valid_part(
+                item, nd_c.get("close_risk_part_ids", [])
+            )
             if pid:
                 return {
                     "part_ids": [pid],
@@ -251,8 +260,9 @@ def _infer_photo_candidate(
                     "summary": "Photo shows very narrow passage (< 5 m) to neighbouring building.",
                 }
 
-    # 8. Hot water supply (Checkbox)
-    if itype == "Checkbox" and "hot water" in title:
+    # 8. Hot water supply (Checkbox / Radio)
+    hw_c = concepts.get("hot_water") or {}
+    if itype in ("Checkbox", "Radio") and iid in hw_c.get("item_ids", []):
         found_parts: list[str] = []
         ev: list[dict[str, Any]] = []
         for p in photo_results:
@@ -266,12 +276,12 @@ def _infer_photo_candidate(
             )
             has_inst = any(k in blob for k in ("instantaneous", "durchlauferhitzer", "kleinspeicher", "under-sink"))
             if has_tank:
-                pid = _part_id_by_text(item, "tank")
+                pid = _first_valid_part(item, hw_c.get("tank_part_ids", []))
                 if pid and pid not in found_parts:
                     found_parts.append(pid)
                 ev.append({"kind": "photo", "file": p["file"]})
             if has_inst:
-                pid = _part_id_by_text(item, "instantaneous")
+                pid = _first_valid_part(item, hw_c.get("instantaneous_part_ids", []))
                 if pid and pid not in found_parts:
                     found_parts.append(pid)
                 if {"kind": "photo", "file": p["file"]} not in ev:
@@ -285,41 +295,6 @@ def _infer_photo_candidate(
             }
 
     return None
-
-
-def _build_slot_keyword_index(checklist: dict[str, Any]) -> dict[str, set[str]]:
-    index: dict[str, set[str]] = {
-        "roof": set(),
-        "roof_cover": set(),
-        "roof_tile": set(),
-        "meter_cabinet": set(),
-        "scaffolding": set(),
-        "solar_thermal": set(),
-        "hp_outdoor": set(),
-    }
-    for block in checklist.get("blocks", []):
-        for seg in block.get("segments", []):
-            for item in seg.get("items", []):
-                if item.get("type") != "Image":
-                    continue
-                for part in item.get("parts", []):
-                    pid = part["id"]
-                    txt = f"{item.get('title', '')} {part.get('title', '')}".lower()
-                    if "roof" in txt:
-                        index["roof"].add(pid)
-                    if "to cover" in txt and "not to cover" not in txt:
-                        index["roof_cover"].add(pid)
-                    if "roof tile" in txt or "tile" in txt:
-                        index["roof_tile"].add(pid)
-                    if "meter cabinet" in txt:
-                        index["meter_cabinet"].add(pid)
-                    if "scaffolding" in txt:
-                        index["scaffolding"].add(pid)
-                    if "solar thermal" in txt:
-                        index["solar_thermal"].add(pid)
-                    if "outdoors" in txt or "outdoor" in txt:
-                        index["hp_outdoor"].add(pid)
-    return index
 
 
 def _dedupe_evidence(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -339,6 +314,7 @@ def _dedupe_evidence(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _resolve_photo_quality_checkbox(
     item: dict[str, Any],
     photo_results: list[dict[str, Any]],
+    pq_concept: dict[str, Any],
 ) -> dict[str, Any]:
     if not photo_results:
         return {"value": [], "status": "missing", "confidence": 0.0, "evidence": []}
@@ -347,20 +323,25 @@ def _resolve_photo_quality_checkbox(
     checked: list[str] = []
     bad_photos = [p for p in photo_results if p.get("quality") != "ok"]
 
+    no_glare = set(pq_concept.get("no_glare_part_ids", []))
+    good_bright = set(pq_concept.get("good_brightness_part_ids", []))
+    no_finger = set(pq_concept.get("no_finger_part_ids", []))
+    multi_angles = set(pq_concept.get("multiple_angles_part_ids", []))
+
     for part in item.get("parts", []):
-        txt = part.get("text", "").lower()
-        if "reflection" in txt or "glare" in txt:
+        pid = part["id"]
+        if pid in no_glare:
             if "glare" not in qualities:
-                checked.append(part["id"])
-        elif "brightness" in txt or "dark" in txt:
+                checked.append(pid)
+        elif pid in good_bright:
             if "dark" not in qualities:
-                checked.append(part["id"])
-        elif "finger" in txt or "shadow" in txt:
+                checked.append(pid)
+        elif pid in no_finger:
             if "finger" not in qualities:
-                checked.append(part["id"])
-        elif "different angles" in txt or "important areas" in txt:
+                checked.append(pid)
+        elif pid in multi_angles:
             if not bad_photos and len(photo_results) >= 4:
-                checked.append(part["id"])
+                checked.append(pid)
 
     if bad_photos:
         desc = ", ".join(f"{p['file']} ({p['quality']})" for p in bad_photos)
@@ -464,12 +445,10 @@ def _resolve_radio_item(
             notes = [f["note"] for f in valid_t if f.get("note")]
             t_note = notes[0] if notes else None
         else:
-            # Check whether consultant explicitly corrected a homeowner guess vs. genuine contradiction.
             consultant_facts = [f for f in valid_t if f.get("speaker_role") == "consultant"]
             homeowner_facts = [f for f in valid_t if f.get("speaker_role") == "homeowner"]
             consultant_pids = list(dict.fromkeys(f["proposed_part_ids"][0] for f in consultant_facts))
             if len(consultant_pids) == 1 and homeowner_facts and len(distinct_pids) == 2:
-                # Consultant directly corrected homeowner's guess.
                 t_pid = consultant_pids[0]
                 t_conf = max(float(f.get("confidence", 0.85)) for f in consultant_facts)
                 homeowner_label = part_text[homeowner_facts[0]["proposed_part_ids"][0]]
@@ -478,7 +457,6 @@ def _resolve_radio_item(
                     f"'{part_text[t_pid]}'."
                 )
             else:
-                # True contradiction / changed mind during visit (e.g. revised schedule or scope).
                 latest = max(
                     valid_t,
                     key=lambda f: max((ev.get("segment", -1) for ev in f.get("evidence", [])), default=-1),
@@ -491,7 +469,6 @@ def _resolve_radio_item(
 
     p_pid = p_cand["part_ids"][0] if p_cand and p_cand["part_ids"] else None
 
-    # Merge photo candidate and transcript candidate
     if p_pid and t_pid:
         combined_ev = _dedupe_evidence(p_cand["evidence"] + t_ev)
         if p_pid == t_pid and not t_conflict:
@@ -505,7 +482,6 @@ def _resolve_radio_item(
                 res["note"] = t_note
             return res
         if p_pid != t_pid:
-            # Photo vs. transcript disagreement: photo takes tentative value, flagged as conflict!
             return {
                 "value": p_pid,
                 "status": "conflict",
@@ -516,7 +492,6 @@ def _resolve_radio_item(
                     f"'{part_text[t_pid]}'. Photo kept tentatively; verify."
                 ),
             }
-        # Same choice as latest transcript, but transcript had internal conflict
         return {
             "value": p_pid,
             "status": "conflict",
@@ -552,9 +527,11 @@ def _resolve_checkbox_item(
     t_facts: list[dict[str, Any]],
     p_cand: dict[str, Any] | None,
     photo_results: list[dict[str, Any]],
+    concepts: dict[str, Any],
 ) -> dict[str, Any]:
-    if "photo quality" in item.get("title", "").lower():
-        return _resolve_photo_quality_checkbox(item, photo_results)
+    pq_c = concepts.get("photo_quality_check") or {}
+    if item["id"] in pq_c.get("item_ids", []):
+        return _resolve_photo_quality_checkbox(item, photo_results, pq_c)
 
     part_text = {p["id"]: p.get("text", p["id"]) for p in item.get("parts", [])}
     t_pids: list[str] = []
@@ -572,7 +549,6 @@ def _resolve_checkbox_item(
 
     if p_pids and t_pids:
         combined_ev = _dedupe_evidence(p_cand["evidence"] + t_ev)
-        # If photo shows an option missing from transcript (e.g. photo shows tank, homeowner said only instantaneous)
         unmentioned_by_transcript = [pid for pid in p_pids if pid not in t_pids]
         if unmentioned_by_transcript:
             merged = list(dict.fromkeys(p_pids + t_pids))
@@ -662,7 +638,6 @@ def _is_hidden_by_condition(
     target_part_id = cond.get("partId")
     if not target_item_id or not target_part_id:
         return False
-    # Parts of a hidden item count as not filled (checklist.types.ts)
     actual_filled = (
         False
         if target_item_id in hidden_items
@@ -698,6 +673,18 @@ def compute_hidden_item_ids(checklist: dict[str, Any]) -> set[str]:
     return hidden
 
 
+def _resolve_concepts(checklist: dict[str, Any], concept_map: dict[str, Any] | None) -> dict[str, Any]:
+    if concept_map is not None:
+        return concept_map
+    cached = load_cached_concepts(checklist)
+    if cached is not None:
+        return cached
+    # Use the cached Gemini mapper for real checklists (and fall back offline); skip LLM for tiny test stubs.
+    if len(extract_checklist_questions(checklist)) >= 6:
+        return map_checklist_concepts(checklist, use_cache=True, fallback_on_error=True)
+    return heuristic_checklist_concepts(checklist)
+
+
 def resolve_visit(
     checklist_template: dict[str, Any],
     photo_results: list[dict[str, Any]],
@@ -705,10 +692,11 @@ def resolve_visit(
     *,
     visit_id: str | None = None,
     overrides: dict[str, dict[str, Any]] | None = None,
+    concept_map: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Merge photo triage + transcript facts into a BRIEF.md VisitResult and evaluate domain flags."""
     checklist = copy.deepcopy(checklist_template)
-    slot_index = _build_slot_keyword_index(checklist)
+    concepts = _resolve_concepts(checklist, concept_map)
     user_overrides = overrides or {}
 
     facts_by_item: dict[str, list[dict[str, Any]]] = {}
@@ -733,12 +721,12 @@ def resolve_visit(
                 if itype == "Image":
                     item["result"] = _resolve_image_item(item, photo_results)
                 elif itype == "Radio":
-                    p_cand = _infer_photo_candidate(item, photo_results, slot_index)
+                    p_cand = _infer_photo_candidate(item, photo_results, concepts)
                     item["result"] = _resolve_radio_item(item, facts_by_item.get(iid, []), p_cand)
                 elif itype == "Checkbox":
-                    p_cand = _infer_photo_candidate(item, photo_results, slot_index)
+                    p_cand = _infer_photo_candidate(item, photo_results, concepts)
                     item["result"] = _resolve_checkbox_item(
-                        item, facts_by_item.get(iid, []), p_cand, photo_results
+                        item, facts_by_item.get(iid, []), p_cand, photo_results, concepts
                     )
                 elif itype == "Freetext":
                     item["result"] = _resolve_freetext_item(facts_by_item.get(iid, []))
@@ -749,6 +737,7 @@ def resolve_visit(
         photo_results,
         transcript_facts,
         hidden_item_ids=hidden_ids,
+        concept_map=concepts,
     )
 
     return {
@@ -769,7 +758,13 @@ def run_visit_pipeline(
     use_cache: bool = True,
     overrides: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """End-to-end M1 pipeline: photo triage → transcript facts → resolve items + domain flags."""
+    """End-to-end pipeline: cached concept map → photo triage → transcript facts → resolve + domain flags."""
+    concept_map = map_checklist_concepts(
+        checklist_template,
+        model=model,
+        use_cache=use_cache,
+        fallback_on_error=False,
+    )
     photo_results = (
         triage_photos(photo_paths, checklist_template, model=model, use_cache=use_cache)
         if photo_paths
@@ -786,6 +781,7 @@ def run_visit_pipeline(
         transcript_facts,
         visit_id=visit_id,
         overrides=overrides,
+        concept_map=concept_map,
     )
 
 
