@@ -1,7 +1,142 @@
+import argparse
+import json
+import logging
+import os
 import re
+import urllib.error
+import urllib.request
+from pathlib import Path
 from typing import Any
 
 from server.pipeline.concepts import heuristic_checklist_concepts, load_cached_concepts
+from server.pipeline.photos import REPO_ROOT, _load_dotenv_if_needed
+
+logger = logging.getLogger("pipeline.rules")
+
+TAVILY_SEARCH_URL = "https://api.tavily.com/search"
+TAVILY_CACHE_PATH = REPO_ROOT / "data" / ".cache" / "tavily_sources" / "v1.json"
+
+RULE_SOURCE_QUERIES: dict[str, str] = {
+    "meter_cabinet": "VDE-AR-N 4100 Zählerschrank Photovoltaik Wärmepumpe Nachrüstung",
+    "asbestos": "TRGS 519 Asbest Wellzementdach Photovoltaik Montage Verbot",
+    "main_fuse": "Hausanschlusskasten 35 A Absicherung Wärmepumpe Wallbox Leistungserhöhung",
+    "roof_obstacles": "Photovoltaik Verschattung Dachgaube Baum Ertragsminderung",
+    "existing_systems": "Bestandsanlage Photovoltaik Solarthermie Erweiterung Wärmepumpe",
+    "neighbour_distance": "TA Lärm Wärmepumpe Schallschutz Abstand Nachbar Aufstellung",
+    "hot_water": "Wärmepumpe Warmwasserspeicher Durchlauferhitzer Umstellung",
+    "access_clearance": "Wärmepumpe Inneneinheit Aufstellraum Türbreite Deckenhöhe Einbringung",
+    "heritage": "Denkmalschutz Photovoltaik Genehmigung Solarpflicht",
+    "scaffolding": "Photovoltaik Montage Gerüst Pflicht Arbeitsschutz",
+}
+
+_TAVILY_MEM_CACHE: dict[str, str] | None = None
+
+
+def _load_tavily_cache(cache_path: Path | None = None) -> dict[str, str]:
+    global _TAVILY_MEM_CACHE
+    target = cache_path or TAVILY_CACHE_PATH
+    if target == TAVILY_CACHE_PATH and _TAVILY_MEM_CACHE is not None:
+        return _TAVILY_MEM_CACHE
+    data: dict[str, str] = {}
+    if target.is_file():
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = {
+                    str(k): str(v)
+                    for k, v in raw.items()
+                    if isinstance(v, str) and v.startswith("https://")
+                }
+        except (OSError, json.JSONDecodeError):
+            data = {}
+    if target == TAVILY_CACHE_PATH:
+        _TAVILY_MEM_CACHE = data
+    return data
+
+
+def _save_tavily_cache(data: dict[str, str], cache_path: Path | None = None) -> None:
+    global _TAVILY_MEM_CACHE
+    target = cache_path or TAVILY_CACHE_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if target == TAVILY_CACHE_PATH:
+        _TAVILY_MEM_CACHE = dict(data)
+
+
+def _fetch_tavily_url(query: str, api_key: str, *, timeout_s: float = 5.0) -> str | None:
+    payload = json.dumps(
+        {
+            "query": query,
+            "search_depth": "basic",
+            "max_results": 3,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        TAVILY_SEARCH_URL,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        parsed = json.loads(resp.read().decode("utf-8"))
+    for item in parsed.get("results", []):
+        url = str(item.get("url") or "").strip()
+        if url.startswith("https://"):
+            return url
+    return None
+
+
+def lookup_rule_source(
+    topic: str,
+    *,
+    allow_live: bool = True,
+    cache_path: Path | None = None,
+) -> str | None:
+    """Return a cached Tavily reference URL for a domain risk rule topic."""
+    query = RULE_SOURCE_QUERIES.get(topic)
+    if not query:
+        return None
+    cache = _load_tavily_cache(cache_path)
+    if topic in cache:
+        return cache[topic]
+    if not allow_live:
+        return None
+
+    _load_dotenv_if_needed()
+    api_key = (os.environ.get("TAVILY_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    try:
+        url = _fetch_tavily_url(query, api_key)
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        logger.debug("tavily lookup skipped for %s (%s)", topic, exc)
+        return None
+    if url:
+        cache[topic] = url
+        _save_tavily_cache(cache, cache_path)
+        logger.info("tavily cached source for %s -> %s", topic, url)
+    return url
+
+
+def warm_tavily_sources(*, cache_path: Path | None = None, force: bool = False) -> dict[str, str]:
+    """Populate the local Tavily source URL cache for all domain risk rule topics."""
+    _load_dotenv_if_needed()
+    api_key = (os.environ.get("TAVILY_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("TAVILY_API_KEY is not set; add it to .env or environment.")
+    cache = {} if force else dict(_load_tavily_cache(cache_path))
+    for topic, query in RULE_SOURCE_QUERIES.items():
+        if topic in cache and not force:
+            continue
+        url = _fetch_tavily_url(query, api_key)
+        if url:
+            cache[topic] = url
+            logger.info("tavily %s -> %s", topic, url)
+    _save_tavily_cache(cache, cache_path)
+    return cache
 
 # Keyword patterns for Reonic domain rules (matched against photo shows/facts and transcript facts).
 _ASBESTOS_RE = re.compile(
@@ -278,6 +413,8 @@ def evaluate_domain_rules(
         text: str,
         item_ids: list[str],
         evidence: list[dict[str, Any]] | None = None,
+        *,
+        topic: str | None = None,
     ) -> None:
         cleaned_ids = [iid for iid in dict.fromkeys(item_ids) if iid in valid_ids and iid not in hidden]
         flag: dict[str, Any] = {
@@ -288,6 +425,10 @@ def evaluate_domain_rules(
         deduped_ev = _dedupe_evidence(evidence or [])
         if deduped_ev:
             flag["evidence"] = deduped_ev
+        if topic:
+            src = lookup_rule_source(topic)
+            if src:
+                flag["source"] = src
         flags.append(flag)
 
     # 1. Old meter cabinet (highest-cost surprise)
@@ -306,6 +447,7 @@ def evaluate_domain_rules(
                 "Old meter cabinet requires replacement before PV or heat pump connection.",
                 cab_ref_ids,
                 cab_ev + old_cab_photo_ev + old_cab_tx_ev,
+                topic="meter_cabinet",
             )
     elif old_cab_photo_ev or old_cab_tx_ev:
         add_flag(
@@ -313,6 +455,7 @@ def evaluate_domain_rules(
             "Old meter cabinet detected: full cabinet replacement is likely required before PV or heat pump connection.",
             cab_ref_ids,
             old_cab_photo_ev + old_cab_tx_ev,
+            topic="meter_cabinet",
         )
 
     # 2. Possible asbestos corrugated fibre cement roof (always flag when observed)
@@ -326,6 +469,7 @@ def evaluate_domain_rules(
             "Possible asbestos roof detected: weathered corrugated fibre cement (Eternit) must be inspected and remediated before PV installation.",
             roof_ids,
             asbestos_photo_ev + asbestos_tx_ev,
+            topic="asbestos",
         )
 
     # 3. Main fuse rating / closed service connection box (HAK)
@@ -348,6 +492,7 @@ def evaluate_domain_rules(
             f"Low main fuse rating visible in service connection box ({', '.join(low_fuse_ratings)}): verify grid load capacity for heat pump and/or wallbox.",
             hak_ids,
             low_fuse_ev,
+            topic="main_fuse",
         )
     else:
         closed_hak_ev = [{"kind": "photo", "file": p["file"]} for p, blob in photo_blobs if _CLOSED_HAK_RE.search(blob)]
@@ -357,6 +502,7 @@ def evaluate_domain_rules(
                 "Service connection box main fuse rating is hidden behind a closed cover: verify main fuse amperage before sizing.",
                 hak_ids,
                 closed_hak_ev,
+                topic="main_fuse",
             )
 
     # 4. Roof obstacles, shading, or damaged tiles
@@ -383,6 +529,7 @@ def evaluate_domain_rules(
             f"Roof obstacles, shading, or tile condition noted ({summary}): check usable PV area, yield impact, and roof repairs.",
             roof_ids,
             obstacle_ev,
+            topic="roof_obstacles",
         )
 
     # 5. Existing systems (Existing PV, solar thermal, EV wallbox)
@@ -434,6 +581,7 @@ def evaluate_domain_rules(
             f"Existing energy hardware detected ({', '.join(existing_items)}): account for roof space, grid registration, and main fuse load in system design.",
             existing_refs,
             existing_ev,
+            topic="existing_systems",
         )
 
     # 6. Heat pump outdoor distance / neighbour noise risk (answer decides when set)
@@ -449,6 +597,7 @@ def evaluate_domain_rules(
                 "Close distance to neighbouring building (< 10 m): verify heat pump acoustic/noise compliance and airflow clearance.",
                 outdoor_ids,
                 dist_ev + close_photo_ev,
+                topic="neighbour_distance",
             )
     elif close_photo_ev:
         add_flag(
@@ -456,6 +605,7 @@ def evaluate_domain_rules(
             "Close distance to neighbouring building (narrow passage): verify heat pump acoustic/noise compliance and airflow clearance.",
             outdoor_ids,
             close_photo_ev,
+            topic="neighbour_distance",
         )
 
     # 7. Hot water without storage tank (answer decides when set)
@@ -473,6 +623,7 @@ def evaluate_domain_rules(
                 "No existing hot-water storage tank (instantaneous heater only): heat pump installation will likely require a new hot water tank.",
                 hw_ref_ids,
                 hw_ev + combi_photo_ev,
+                topic="hot_water",
             )
     elif combi_photo_ev:
         add_flag(
@@ -480,6 +631,7 @@ def evaluate_domain_rules(
             "No existing hot-water storage tank (combi boiler / instantaneous heater only): heat pump installation will likely require a new hot water tank.",
             hw_ref_ids,
             combi_photo_ev,
+            topic="hot_water",
         )
 
     # 8. Narrow access or low ceiling for heat pump indoor unit
@@ -558,6 +710,7 @@ def evaluate_domain_rules(
             f"Tight delivery access or clearance ({', '.join(detail_parts)}): verify clearance for indoor unit and buffer tank.",
             passage_ids + noticeable_ids,
             access_ev,
+            topic="access_clearance",
         )
 
     # 9. Heritage / listed building risk (answer decides when set)
@@ -573,6 +726,7 @@ def evaluate_domain_rules(
                 "Heritage-listed building (Denkmalschutz): check local monument-protection approval before planning PV.",
                 her_refs,
                 her_ev + her_photo_ev,
+                topic="heritage",
             )
     elif her_photo_ev:
         add_flag(
@@ -580,6 +734,7 @@ def evaluate_domain_rules(
             "Potential heritage-listed building (Denkmalschutz / half-timbered facade): check local monument-protection approval before planning PV.",
             her_refs,
             her_photo_ev,
+            topic="heritage",
         )
 
     # 10. Scaffolding obstruction (answer decides when set)
@@ -595,6 +750,7 @@ def evaluate_domain_rules(
                 "Scaffolding cannot be set up normally: review scaffolding access plan before installation.",
                 scaff_refs,
                 scaff_ev + scaff_photo_ev,
+                topic="scaffolding",
             )
     elif scaff_photo_ev:
         add_flag(
@@ -602,6 +758,7 @@ def evaluate_domain_rules(
             "Scaffolding access constraint detected (conservatory, slope, or street permit needed): review scaffolding plan before installation.",
             scaff_refs,
             scaff_photo_ev,
+            topic="scaffolding",
         )
 
     # 11. Conflict flags (one per item with status == "conflict")
@@ -684,3 +841,21 @@ def evaluate_domain_rules(
         )
 
     return flags
+
+
+def _main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    parser = argparse.ArgumentParser(description="Warm or inspect Tavily source URLs for risk rules.")
+    parser.add_argument("--warm-sources", action="store_true", help="Fetch and cache Tavily URLs for all risk topics")
+    parser.add_argument("--force", action="store_true", help="Re-fetch even if cached")
+    args = parser.parse_args()
+
+    sources = warm_tavily_sources(force=args.force) if args.warm_sources else _load_tavily_cache()
+    print(f"TAVILY_SOURCES count={len(sources)}/{len(RULE_SOURCE_QUERIES)}")
+    for topic in sorted(RULE_SOURCE_QUERIES):
+        print(f"  - {topic:<20} {sources.get(topic, '(not cached)')}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

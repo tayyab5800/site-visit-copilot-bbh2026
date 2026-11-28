@@ -16,6 +16,7 @@ from starlette.datastructures import UploadFile
 from server.pipeline.photos import triage_photos
 from server.pipeline.resolve import resolve_visit
 from server.pipeline.transcript import extract_transcript_facts
+from server.store import query_most_missed_items, record_visit
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("server")
@@ -241,6 +242,7 @@ def _execute_visit_pipeline(visit_id: str) -> None:
             current["result"] = result
             current["state"] = "done"
             current["error"] = None
+        record_visit(result)
         logger.info("pipeline done visit=%s flags=%d", visit_id, len(result["flags"]))
     except Exception as exc:
         logger.exception("pipeline failed visit=%s error=%s", visit_id, exc)
@@ -275,6 +277,11 @@ async def _parse_json_form_field(field: Any, field_name: str) -> Any:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/analytics/most-missed")
+def get_most_missed_items(limit: int = 10) -> dict[str, Any]:
+    return query_most_missed_items(limit=limit)
 
 
 @app.post("/visits")
@@ -458,6 +465,7 @@ def get_sample_visit() -> dict[str, Any]:
             "error": None,
             "upload_dir": None,
         }
+    record_visit(result)
     logger.info("served sample visit %s (photos=%d, flags=%d)", visit_id, len(photo_results), len(result["flags"]))
     return result
 
@@ -508,6 +516,7 @@ def patch_visit_item(visit_id: str, item_id: str, body: ItemPatchRequest) -> dic
         )
         record["result"] = result
 
+    record_visit(result)
     logger.info("patched item %s on visit %s (status=%s)", item_id, visit_id, override["status"])
     return result
 
@@ -564,6 +573,7 @@ async def add_visit_photos(visit_id: str, request: Request) -> dict[str, Any]:
         )
         current["result"] = result
 
+    record_visit(result)
     logger.info("added %d photo(s) to visit %s (total=%d)", len(new_paths), visit_id, len(result["photos"]))
     return result
 
