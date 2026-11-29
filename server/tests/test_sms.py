@@ -240,12 +240,13 @@ def test_ask_homeowner_error_paths(monkeypatch):
         empty_res = client.post(f"/visits/{visit_id}/ask", json={"action": "send", "message": "   "})
         assert empty_res.status_code == 400
 
-        # Missing Vonage env vars -> 400
+        # Missing Vonage env vars -> 400 with generic client message (no env key names leaked)
         cfg_res = client.post(f"/visits/{visit_id}/ask", json={"action": "send", "message": "Hello"})
         assert cfg_res.status_code == 400
-        assert "VONAGE_API_KEY" in cfg_res.json()["detail"]
+        assert "not configured" in cfg_res.json()["detail"].lower()
+        assert "VONAGE_API_KEY" not in cfg_res.json()["detail"]
 
-        # Non-zero Vonage status -> 502
+        # Non-zero Vonage status -> 502 with generic client message (no raw upstream error leaked)
         monkeypatch.setenv("VONAGE_API_KEY", "k")
         monkeypatch.setenv("VONAGE_API_SECRET", "s")
         monkeypatch.setenv("VONAGE_TO_NUMBER", "491700000001")
@@ -267,7 +268,8 @@ def test_ask_homeowner_error_paths(monkeypatch):
         monkeypatch.setattr(sms_mod.urllib.request, "urlopen", fake_reject)
         rej_res = client.post(f"/visits/{visit_id}/ask", json={"action": "send", "message": "Hello"})
         assert rej_res.status_code == 502
-        assert "Non White-listed Destination" in rej_res.json()["detail"]
+        assert "delivery failed" in rej_res.json()["detail"].lower()
+        assert "Non White-listed Destination" not in rej_res.json()["detail"]
     finally:
         with server_main.VISITS_LOCK:
             server_main.VISITS.pop(visit_id, None)

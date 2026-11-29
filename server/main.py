@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -41,6 +42,16 @@ IMAGES_DIR = REONIC_DIR / "images"
 FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
+# Upload, concurrency, and memory caps (T24 hardening).
+MAX_PHOTO_BYTES = 15 * 1024 * 1024
+MAX_PHOTOS_PER_VISIT = 30
+MAX_JSON_BYTES = 2 * 1024 * 1024
+MAX_AUDIO_BYTES = 25 * 1024 * 1024
+MAX_CONCURRENT_RUNS = 2
+MAX_VISITS_IN_MEMORY = 50
+_READ_CHUNK_BYTES = 64 * 1024
+_HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}
+
 app = FastAPI(title="Site Visit Copilot API")
 
 app.add_middleware(
@@ -50,9 +61,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# In-memory store for created and sample visits until ClickHouse analytics lands in T15.
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("unhandled server error: %s", exc)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+
+
+# Bounded in-memory visit cache (capped at MAX_VISITS_IN_MEMORY); analytics persist in ClickHouse.
 VISITS: dict[str, dict[str, Any]] = {}
 VISITS_LOCK = threading.Lock()
+_ACTIVE_PIPELINE_RUNS = 0
+_PIPELINE_EXECUTOR = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_RUNS, thread_name_prefix="visit-pipeline")
 
 
 class ItemPatchRequest(BaseModel):
@@ -110,11 +130,154 @@ def _sanitize_upload_filename(raw_name: str | None, default: str = "photo.jpeg")
     return cleaned or default
 
 
-def _save_upload_bytes(upload_dir: Path, raw_name: str | None, content: bytes) -> Path:
+def _detect_image_extension(data: bytes) -> str | None:
+    """Verify uploaded image bytes against JPEG, PNG, WebP, or HEIC magic headers."""
+    if len(data) >= 3 and data[:3] == b"\xff\xd8\xff":
+        return ".jpeg"
+    if len(data) >= 8 and data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in _HEIC_BRANDS:
+        return ".heic"
+    return None
+
+
+def _detect_audio_extension(data: bytes) -> str | None:
+    """Verify uploaded audio bytes against common audio container magic headers."""
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return ".wav"
+    if len(data) >= 3 and data[:3] == b"ID3":
+        return ".mp3"
+    if len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0:
+        return ".mp3"
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] not in _HEIC_BRANDS:
+        return ".m4a"
+    if len(data) >= 4 and data[:4] == b"OggS":
+        return ".ogg"
+    if len(data) >= 4 and data[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm"
+    if len(data) >= 4 and data[:4] == b"fLaC":
+        return ".flac"
+    if len(data) >= 12 and data[:4] == b"FORM" and data[8:12] in (b"AIFF", b"AIFC"):
+        return ".aiff"
+    return None
+
+
+def _format_size_limit(max_bytes: int) -> str:
+    if max_bytes >= 1024 * 1024 and max_bytes % (1024 * 1024) == 0:
+        return f"{max_bytes // (1024 * 1024)} MB"
+    return f"{max_bytes} bytes"
+
+
+async def _read_upload_bounded(upload: UploadFile, max_bytes: int, label: str) -> bytes:
+    """Stream an UploadFile in chunks, rejecting payloads over max_bytes with HTTP 413."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            logger.warning("rejected oversized %s upload (> %d bytes)", label, max_bytes)
+            raise HTTPException(
+                status_code=413,
+                detail=f"{label} exceeds the {_format_size_limit(max_bytes)} size limit.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _read_body_bounded(request: Request, max_bytes: int, label: str) -> bytes:
+    """Stream raw request body bytes, rejecting payloads over max_bytes with HTTP 413."""
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > max_bytes:
+                logger.warning("rejected oversized %s by content-length (> %d bytes)", label, max_bytes)
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"{label} exceeds the {_format_size_limit(max_bytes)} size limit.",
+                )
+        except ValueError:
+            pass
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            logger.warning("rejected oversized %s body (> %d bytes)", label, max_bytes)
+            raise HTTPException(
+                status_code=413,
+                detail=f"{label} exceeds the {_format_size_limit(max_bytes)} size limit.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _acquire_pipeline_slot() -> bool:
+    global _ACTIVE_PIPELINE_RUNS
+    with VISITS_LOCK:
+        if _ACTIVE_PIPELINE_RUNS >= MAX_CONCURRENT_RUNS:
+            return False
+        _ACTIVE_PIPELINE_RUNS += 1
+        return True
+
+
+def _release_pipeline_slot_locked() -> None:
+    global _ACTIVE_PIPELINE_RUNS
+    _ACTIVE_PIPELINE_RUNS = max(0, _ACTIVE_PIPELINE_RUNS - 1)
+
+
+def _release_pipeline_slot() -> None:
+    with VISITS_LOCK:
+        _release_pipeline_slot_locked()
+
+
+def _store_visit_locked(visit_id: str, record: dict[str, Any]) -> None:
+    """Insert or refresh a visit in VISITS while enforcing MAX_VISITS_IN_MEMORY."""
+    if visit_id in VISITS:
+        VISITS.pop(visit_id, None)
+    VISITS[visit_id] = record
+    while len(VISITS) > MAX_VISITS_IN_MEMORY:
+        evict_id = next(
+            (
+                vid
+                for vid, rec in VISITS.items()
+                if vid != visit_id and vid != "sample" and rec.get("state") != "running"
+            ),
+            None,
+        )
+        if evict_id is None:
+            evict_id = next((vid for vid in VISITS if vid != visit_id), None)
+        if evict_id is None:
+            break
+        VISITS.pop(evict_id, None)
+        logger.info("evicted oldest visit %s to stay within %d-visit cap", evict_id, MAX_VISITS_IN_MEMORY)
+
+
+def _save_upload_bytes(
+    upload_dir: Path,
+    raw_name: str | None,
+    content: bytes,
+    *,
+    forced_suffix: str | None = None,
+) -> Path:
     upload_dir.mkdir(parents=True, exist_ok=True)
     safe_name = _sanitize_upload_filename(raw_name)
     stem = Path(safe_name).stem or "photo"
-    suffix = Path(safe_name).suffix or ".jpeg"
+    raw_suffix = Path(safe_name).suffix.lower()
+    if forced_suffix is not None:
+        if forced_suffix == ".jpeg" and raw_suffix in (".jpg", ".jpeg"):
+            suffix = raw_suffix
+        else:
+            suffix = forced_suffix
+    else:
+        suffix = raw_suffix or ".jpeg"
 
     candidate = upload_dir / f"{stem}{suffix}"
     counter = 2
@@ -250,18 +413,20 @@ def _merge_transcripts(
 
 
 def _execute_visit_pipeline(visit_id: str) -> None:
-    with VISITS_LOCK:
-        record = VISITS.get(visit_id)
-        if record is None:
-            return
-        template = copy.deepcopy(record["template"])
-        photo_paths = list(record["photo_paths"])
-        transcript = copy.deepcopy(record["transcript"])
-        audio_path = record.get("audio_path")
-        audio_language = str(record.get("audio_language") or DEFAULT_LANGUAGE)
-        upload_dir = record.get("upload_dir")
-
+    slot_released = False
+    result: dict[str, Any] | None = None
     try:
+        with VISITS_LOCK:
+            record = VISITS.get(visit_id)
+            if record is None:
+                return
+            template = copy.deepcopy(record["template"])
+            photo_paths = list(record["photo_paths"])
+            transcript = copy.deepcopy(record["transcript"])
+            audio_path = record.get("audio_path")
+            audio_language = str(record.get("audio_language") or DEFAULT_LANGUAGE)
+            upload_dir = record.get("upload_dir")
+
         logger.info(
             "pipeline start visit=%s photos=%d transcript=%s audio=%s",
             visit_id,
@@ -299,34 +464,55 @@ def _execute_visit_pipeline(visit_id: str) -> None:
             current["result"] = result
             current["state"] = "done"
             current["error"] = None
-        record_visit(result)
+            _release_pipeline_slot_locked()
+            slot_released = True
         logger.info("pipeline done visit=%s flags=%d", visit_id, len(result["flags"]))
-    except Exception as exc:
-        logger.exception("pipeline failed visit=%s error=%s", visit_id, exc)
+    except Exception:
+        logger.exception("pipeline failed visit=%s", visit_id)
         with VISITS_LOCK:
             current = VISITS.get(visit_id)
             if current is not None:
                 current["state"] = "failed"
-                current["error"] = str(exc)
+                current["error"] = "Visit analysis failed."
+            if not slot_released:
+                _release_pipeline_slot_locked()
+                slot_released = True
+    finally:
+        if not slot_released:
+            _release_pipeline_slot()
+
+    if result is not None:
+        try:
+            record_visit(result)
+        except Exception:
+            logger.exception("analytics record_visit failed visit=%s", visit_id)
 
 
 async def _parse_json_form_field(field: Any, field_name: str) -> Any:
     if field is None:
         return None
     if isinstance(field, UploadFile):
-        raw = await field.read()
+        raw = await _read_upload_bounded(field, MAX_JSON_BYTES, f"{field_name} JSON")
         if not raw.strip():
             return None
         try:
             return json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            logger.warning("invalid JSON in %s upload: %s", field_name, exc)
             raise HTTPException(status_code=400, detail=f"Invalid JSON in {field_name} upload.") from exc
     if isinstance(field, str):
+        if len(field.encode("utf-8")) > MAX_JSON_BYTES:
+            logger.warning("rejected oversized %s field (> %d bytes)", field_name, MAX_JSON_BYTES)
+            raise HTTPException(
+                status_code=413,
+                detail=f"{field_name} JSON exceeds the {_format_size_limit(MAX_JSON_BYTES)} size limit.",
+            )
         if not field.strip():
             return None
         try:
             return json.loads(field)
         except json.JSONDecodeError as exc:
+            logger.warning("invalid JSON in %s field: %s", field_name, exc)
             raise HTTPException(status_code=400, detail=f"Invalid JSON in {field_name} field.") from exc
     return None
 
@@ -338,7 +524,8 @@ def health() -> dict[str, str]:
 
 @app.get("/analytics/most-missed")
 def get_most_missed_items(limit: int = 10) -> dict[str, Any]:
-    return query_most_missed_items(limit=limit)
+    clamped = max(1, min(limit, 100))
+    return query_most_missed_items(limit=clamped)
 
 
 @app.post("/voice/transcribe")
@@ -354,9 +541,14 @@ async def transcribe_voice_note(request: Request) -> dict[str, Any]:
             detail="No audio file uploaded; send multipart field 'audio', 'voice', or 'file'.",
         )
 
-    content = await upload.read()
+    content = await _read_upload_bounded(upload, MAX_AUDIO_BYTES, "Voice audio")
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded audio file was empty.")
+    if _detect_audio_extension(content) is None:
+        raise HTTPException(
+            status_code=415,
+            detail="Unsupported audio format; upload WAV, MP3, M4A, OGG, WebM, FLAC, or AIFF audio.",
+        )
 
     lang_field = form.get("language")
     language = lang_field.strip() if isinstance(lang_field, str) and lang_field.strip() else DEFAULT_LANGUAGE
@@ -368,10 +560,15 @@ async def transcribe_voice_note(request: Request) -> dict[str, Any]:
             language=language,
             use_cache=True,
         )
-    except (ValueError, GradiumConfigError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        logger.warning("voice transcribe invalid input: %s", exc)
+        raise HTTPException(status_code=400, detail="Invalid audio upload.") from exc
+    except GradiumConfigError as exc:
+        logger.error("voice transcribe misconfigured: %s", exc)
+        raise HTTPException(status_code=400, detail="Voice transcription service is not configured.") from exc
     except GradiumVoiceError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.error("voice transcription failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Voice transcription failed. Please try again.") from exc
 
 
 @app.post("/visits")
@@ -390,29 +587,22 @@ async def create_visit(request: Request) -> Any:
         if transcript is not None and not isinstance(transcript, (dict, list)):
             raise HTTPException(status_code=400, detail="Transcript must be a JSON object or segment list.")
 
-        visit_id = str(uuid4())
-        upload_dir = UPLOADS_DIR / visit_id
-        upload_dir.mkdir(parents=True, exist_ok=True)
-
-        if transcript is not None:
-            (upload_dir / "transcript.json").write_text(
-                json.dumps(transcript, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
-
         audio_upload = next(
             (form.get(k) for k in ("audio", "voice") if isinstance(form.get(k), UploadFile)),
             None,
         )
-        audio_path: Path | None = None
+        audio_payload: tuple[str, bytes, str] | None = None
         if audio_upload is not None:
-            audio_content = await audio_upload.read()
+            audio_content = await _read_upload_bounded(audio_upload, MAX_AUDIO_BYTES, "Voice audio")
             if audio_content:
-                audio_path = _save_upload_bytes(
-                    upload_dir,
-                    audio_upload.filename or "voice_note.wav",
-                    audio_content,
-                )
+                audio_ext = _detect_audio_extension(audio_content)
+                if audio_ext is None:
+                    raise HTTPException(
+                        status_code=415,
+                        detail="Unsupported audio format; upload WAV, MP3, M4A, OGG, WebM, FLAC, or AIFF audio.",
+                    )
+                audio_payload = (audio_upload.filename or f"voice_note{audio_ext}", audio_content, audio_ext)
+
         lang_field = form.get("language")
         audio_language = (
             lang_field.strip() if isinstance(lang_field, str) and lang_field.strip() else DEFAULT_LANGUAGE
@@ -424,32 +614,82 @@ async def create_visit(request: Request) -> Any:
             for item in form.getlist(key)
             if isinstance(item, UploadFile)
         ]
-        photo_paths: list[Path] = []
+        if len(photo_uploads) > MAX_PHOTOS_PER_VISIT:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Too many photos; maximum is {MAX_PHOTOS_PER_VISIT} per visit.",
+            )
+
+        validated_photos: list[tuple[str | None, bytes, str]] = []
         for upload in photo_uploads:
-            content = await upload.read()
+            content = await _read_upload_bounded(upload, MAX_PHOTO_BYTES, "Photo")
             if not content:
                 continue
-            photo_paths.append(_save_upload_bytes(upload_dir, upload.filename, content))
+            img_ext = _detect_image_extension(content)
+            if img_ext is None:
+                raise HTTPException(
+                    status_code=415,
+                    detail="Unsupported photo format; upload JPEG, PNG, WebP, or HEIC images.",
+                )
+            validated_photos.append((upload.filename, content, img_ext))
 
-        with VISITS_LOCK:
-            VISITS[visit_id] = {
-                "visit_id": visit_id,
-                "state": "running",
-                "template": template,
-                "photo_paths": photo_paths,
-                "transcript": transcript,
-                "audio_path": audio_path,
-                "audio_language": audio_language,
-                "photo_results": [],
-                "transcript_facts": [],
-                "overrides": {},
-                "result": None,
-                "error": None,
-                "upload_dir": upload_dir,
-            }
+        if not _acquire_pipeline_slot():
+            raise HTTPException(
+                status_code=429,
+                detail="Server is busy running other site visits; please retry shortly.",
+            )
 
-        thread = threading.Thread(target=_execute_visit_pipeline, args=(visit_id,), daemon=True)
-        thread.start()
+        visit_id = str(uuid4())
+        try:
+            upload_dir = UPLOADS_DIR / visit_id
+            upload_dir.mkdir(parents=True, exist_ok=True)
+
+            if transcript is not None:
+                (upload_dir / "transcript.json").write_text(
+                    json.dumps(transcript, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+
+            audio_path: Path | None = None
+            if audio_payload is not None:
+                audio_name, audio_bytes, audio_ext = audio_payload
+                audio_path = _save_upload_bytes(
+                    upload_dir,
+                    audio_name,
+                    audio_bytes,
+                    forced_suffix=audio_ext,
+                )
+
+            photo_paths: list[Path] = [
+                _save_upload_bytes(upload_dir, raw_name, content, forced_suffix=img_ext)
+                for raw_name, content, img_ext in validated_photos
+            ]
+
+            with VISITS_LOCK:
+                _store_visit_locked(
+                    visit_id,
+                    {
+                        "visit_id": visit_id,
+                        "state": "running",
+                        "template": template,
+                        "photo_paths": photo_paths,
+                        "transcript": transcript,
+                        "audio_path": audio_path,
+                        "audio_language": audio_language,
+                        "photo_results": [],
+                        "transcript_facts": [],
+                        "overrides": {},
+                        "result": None,
+                        "error": None,
+                        "upload_dir": upload_dir,
+                    },
+                )
+
+            _PIPELINE_EXECUTOR.submit(_execute_visit_pipeline, visit_id)
+        except Exception:
+            _release_pipeline_slot()
+            raise
+
         logger.info(
             "queued visit %s (photos=%d, transcript=%s, audio=%s)",
             visit_id,
@@ -463,11 +703,12 @@ async def create_visit(request: Request) -> Any:
     template = None
     transcript = None
     if "application/json" in content_type:
-        body = await request.body()
+        body = await _read_body_bounded(request, MAX_JSON_BYTES, "Request body")
         if body.strip():
             try:
                 payload = json.loads(body)
             except json.JSONDecodeError as exc:
+                logger.warning("invalid JSON body on POST /visits: %s", exc)
                 raise HTTPException(
                     status_code=400,
                     detail="Invalid JSON body; send valid JSON or an empty request.",
@@ -483,28 +724,39 @@ async def create_visit(request: Request) -> Any:
 
     visit_id = str(uuid4())
     if transcript is not None:
-        upload_dir = UPLOADS_DIR / visit_id
-        upload_dir.mkdir(parents=True, exist_ok=True)
-        (upload_dir / "transcript.json").write_text(
-            json.dumps(transcript, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        with VISITS_LOCK:
-            VISITS[visit_id] = {
-                "visit_id": visit_id,
-                "state": "running",
-                "template": template,
-                "photo_paths": [],
-                "transcript": transcript,
-                "photo_results": [],
-                "transcript_facts": [],
-                "overrides": {},
-                "result": None,
-                "error": None,
-                "upload_dir": upload_dir,
-            }
-        thread = threading.Thread(target=_execute_visit_pipeline, args=(visit_id,), daemon=True)
-        thread.start()
+        if not _acquire_pipeline_slot():
+            raise HTTPException(
+                status_code=429,
+                detail="Server is busy running other site visits; please retry shortly.",
+            )
+        try:
+            upload_dir = UPLOADS_DIR / visit_id
+            upload_dir.mkdir(parents=True, exist_ok=True)
+            (upload_dir / "transcript.json").write_text(
+                json.dumps(transcript, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            with VISITS_LOCK:
+                _store_visit_locked(
+                    visit_id,
+                    {
+                        "visit_id": visit_id,
+                        "state": "running",
+                        "template": template,
+                        "photo_paths": [],
+                        "transcript": transcript,
+                        "photo_results": [],
+                        "transcript_facts": [],
+                        "overrides": {},
+                        "result": None,
+                        "error": None,
+                        "upload_dir": upload_dir,
+                    },
+                )
+            _PIPELINE_EXECUTOR.submit(_execute_visit_pipeline, visit_id)
+        except Exception:
+            _release_pipeline_slot()
+            raise
         return JSONResponse(status_code=202, content={"visitId": visit_id, "status": "running"})
 
     result = {
@@ -514,19 +766,22 @@ async def create_visit(request: Request) -> Any:
         "flags": [],
     }
     with VISITS_LOCK:
-        VISITS[visit_id] = {
-            "visit_id": visit_id,
-            "state": "done",
-            "template": template,
-            "photo_paths": [],
-            "transcript": None,
-            "photo_results": [],
-            "transcript_facts": [],
-            "overrides": {},
-            "result": result,
-            "error": None,
-            "upload_dir": None,
-        }
+        _store_visit_locked(
+            visit_id,
+            {
+                "visit_id": visit_id,
+                "state": "done",
+                "template": template,
+                "photo_paths": [],
+                "transcript": None,
+                "photo_results": [],
+                "transcript_facts": [],
+                "overrides": {},
+                "result": result,
+                "error": None,
+                "upload_dir": None,
+            },
+        )
     logger.info("created empty visit %s", visit_id)
     return result
 
@@ -568,19 +823,22 @@ def get_sample_visit() -> dict[str, Any]:
     )
 
     with VISITS_LOCK:
-        VISITS[visit_id] = {
-            "visit_id": visit_id,
-            "state": "done",
-            "template": template,
-            "photo_paths": photo_paths,
-            "transcript": transcript,
-            "photo_results": photo_results,
-            "transcript_facts": transcript_facts,
-            "overrides": {},
-            "result": result,
-            "error": None,
-            "upload_dir": None,
-        }
+        _store_visit_locked(
+            visit_id,
+            {
+                "visit_id": visit_id,
+                "state": "done",
+                "template": template,
+                "photo_paths": photo_paths,
+                "transcript": transcript,
+                "photo_results": photo_results,
+                "transcript_facts": transcript_facts,
+                "overrides": {},
+                "result": result,
+                "error": None,
+                "upload_dir": None,
+            },
+        )
     record_visit(result)
     logger.info("served sample visit %s (photos=%d, flags=%d)", visit_id, len(photo_results), len(result["flags"]))
     return result
@@ -596,13 +854,12 @@ def get_visit(visit_id: str) -> Any:
                 detail="Visit not found; create one with POST /visits or fetch GET /visits/sample.",
             )
         state = record["state"]
-        error = record["error"]
         result = record["result"]
 
     if state == "running":
         return JSONResponse(status_code=202, content={"visitId": visit_id, "status": "running"})
     if state == "failed":
-        raise HTTPException(status_code=500, detail=f"Visit pipeline failed: {error}")
+        raise HTTPException(status_code=500, detail="Visit analysis failed. Please try again.")
     return result
 
 
@@ -615,7 +872,7 @@ def patch_visit_item(visit_id: str, item_id: str, body: ItemPatchRequest) -> dic
         if record["state"] == "running":
             raise HTTPException(status_code=409, detail="Visit is still running; wait for completion before editing.")
         if record["state"] == "failed":
-            raise HTTPException(status_code=500, detail=f"Visit pipeline failed: {record['error']}")
+            raise HTTPException(status_code=500, detail="Visit analysis failed. Please try again.")
 
         item = _find_checklist_item(record["template"], item_id)
         if item is None:
@@ -646,9 +903,10 @@ async def add_visit_photos(visit_id: str, request: Request) -> dict[str, Any]:
         if record["state"] == "running":
             raise HTTPException(status_code=409, detail="Visit is still running; wait before adding photos.")
         if record["state"] == "failed":
-            raise HTTPException(status_code=500, detail=f"Visit pipeline failed: {record['error']}")
+            raise HTTPException(status_code=500, detail="Visit analysis failed. Please try again.")
         template = copy.deepcopy(record["template"])
         upload_dir = record["upload_dir"] or (UPLOADS_DIR / visit_id)
+        existing_photo_count = len(record["photo_paths"])
 
     form = await request.form()
     uploads = [
@@ -659,19 +917,48 @@ async def add_visit_photos(visit_id: str, request: Request) -> dict[str, Any]:
     ]
     if not uploads:
         raise HTTPException(status_code=400, detail="No photo uploaded; send multipart field 'photos' or 'photo'.")
+    if existing_photo_count + len(uploads) > MAX_PHOTOS_PER_VISIT:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Too many photos; maximum is {MAX_PHOTOS_PER_VISIT} per visit.",
+        )
 
-    new_paths: list[Path] = []
+    validated_photos: list[tuple[str | None, bytes, str]] = []
     for upload in uploads:
-        content = await upload.read()
+        content = await _read_upload_bounded(upload, MAX_PHOTO_BYTES, "Photo")
         if not content:
             continue
-        new_paths.append(_save_upload_bytes(upload_dir, upload.filename, content))
+        img_ext = _detect_image_extension(content)
+        if img_ext is None:
+            raise HTTPException(
+                status_code=415,
+                detail="Unsupported photo format; upload JPEG, PNG, WebP, or HEIC images.",
+            )
+        validated_photos.append((upload.filename, content, img_ext))
 
-    if not new_paths:
+    if not validated_photos:
         raise HTTPException(status_code=400, detail="Uploaded photo file(s) were empty.")
 
-    # Triage ONLY the newly added photo(s); reuse cached/existing results for all prior photos and transcript.
-    new_photo_results = triage_photos(new_paths, template, use_cache=True)
+    if not _acquire_pipeline_slot():
+        raise HTTPException(
+            status_code=429,
+            detail="Server is busy running other site visits; please retry shortly.",
+        )
+
+    try:
+        new_paths = [
+            _save_upload_bytes(upload_dir, raw_name, content, forced_suffix=img_ext)
+            for raw_name, content, img_ext in validated_photos
+        ]
+        # Triage ONLY the newly added photo(s); reuse cached/existing results for all prior photos and transcript.
+        new_photo_results = triage_photos(new_paths, template, use_cache=True)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("incremental photo triage failed visit=%s", visit_id)
+        raise HTTPException(status_code=500, detail="Photo analysis failed. Please try again.")
+    finally:
+        _release_pipeline_slot()
 
     with VISITS_LOCK:
         current = VISITS.get(visit_id)
@@ -707,7 +994,7 @@ def ask_homeowner(visit_id: str, body: AskHomeownerRequest | None = None) -> dic
         if record["state"] == "running":
             raise HTTPException(status_code=409, detail="Visit is still running; wait before drafting an SMS.")
         if record["state"] == "failed":
-            raise HTTPException(status_code=500, detail=f"Visit pipeline failed: {record['error']}")
+            raise HTTPException(status_code=500, detail="Visit analysis failed. Please try again.")
         result = copy.deepcopy(record["result"])
 
     if req.action == "draft":
@@ -720,10 +1007,15 @@ def ask_homeowner(visit_id: str, body: AskHomeownerRequest | None = None) -> dic
 
     try:
         sent = send_vonage_sms(req.message)
-    except (ValueError, VonageConfigError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        logger.warning("ask homeowner invalid message visit=%s: %s", visit_id, exc)
+        raise HTTPException(status_code=400, detail="SMS message must be between 1 and 320 characters.") from exc
+    except VonageConfigError as exc:
+        logger.error("ask homeowner sms misconfigured visit=%s: %s", visit_id, exc)
+        raise HTTPException(status_code=400, detail="SMS delivery is not configured on the server.") from exc
     except VonageSendError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.error("ask homeowner sms delivery failed visit=%s: %s", visit_id, exc)
+        raise HTTPException(status_code=502, detail="SMS delivery failed. Please try again.") from exc
 
     response = {"visitId": visit_id, **sent}
     with VISITS_LOCK:
