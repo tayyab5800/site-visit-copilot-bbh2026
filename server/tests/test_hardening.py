@@ -387,3 +387,30 @@ def test_load_json_404_hides_filename_from_client_and_logs_it(
     assert exc_info.value.detail == "Demo data is missing on this server; see the README."
     assert missing_file.name not in str(exc_info.value.detail)
     assert missing_file.name in caplog.text
+
+
+def test_add_visit_photos_offloads_triage_to_threadpool(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(server_main, "UPLOADS_DIR", tmp_path / "uploads")
+    threadpool_calls: list[Any] = []
+    real_run_in_threadpool = server_main.run_in_threadpool
+
+    async def spy_threadpool(func, *args, **kwargs):
+        threadpool_calls.append(func)
+        return await real_run_in_threadpool(func, *args, **kwargs)
+
+    def fake_triage(paths, tpl, **kw):
+        return [{"file": paths[0].name, "shows": "Roof", "quality": "ok", "slots": []}]
+
+    monkeypatch.setattr(server_main, "run_in_threadpool", spy_threadpool)
+    monkeypatch.setattr(server_main, "triage_photos", fake_triage)
+
+    empty = client.post("/visits", json={"checklist": _mini_checklist()})
+    assert empty.status_code == 200
+    visit_id = empty.json()["visitId"]
+
+    res = client.post(
+        f"/visits/{visit_id}/photos",
+        files=[("photos", ("roof.jpeg", _jpeg_bytes(64), "image/jpeg"))],
+    )
+    assert res.status_code == 200
+    assert threadpool_calls == [fake_triage]

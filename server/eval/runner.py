@@ -1,15 +1,58 @@
 import argparse
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
+from server.eval.second_checklist import build_second_checklist
 from server.pipeline.photos import DEFAULT_MODEL, REPO_ROOT, triage_photos
 from server.pipeline.resolve import run_visit_pipeline
 
 logger = logging.getLogger("eval.runner")
 
 DEFAULT_TESTCASES_DIR = REPO_ROOT / "data" / "reonic" / "testcases"
+DEFAULT_DEMO_VISIT_PATH = REPO_ROOT / "data" / "reonic" / "demo_visit.json"
+FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
+
+_FLAG_TAG_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("meter_cabinet", re.compile(r"meter\s+cabinet|zählerschrank", re.IGNORECASE)),
+    ("asbestos", re.compile(r"asbest|eternit|fibre\s+cement|fiber\s+cement", re.IGNORECASE)),
+    ("main_fuse", re.compile(r"main\s+fuse|service\s+connection\s+box|hausanschluss|\bhak\b", re.IGNORECASE)),
+    ("roof_obstacles", re.compile(r"roof\s+obstacles|shading|tile\s+condition", re.IGNORECASE)),
+    ("existing_systems", re.compile(r"existing\s+energy\s+hardware|existing\s+pv|solar\s+thermal|wallbox", re.IGNORECASE)),
+    ("neighbour_distance", re.compile(r"neighbou?r|acoustic|noise", re.IGNORECASE)),
+    ("hot_water", re.compile(r"hot[-\s]?water|instantaneous|combi\s+boiler", re.IGNORECASE)),
+    ("tight_access", re.compile(r"tight\s+delivery\s+access|low\s+ceiling|stairs", re.IGNORECASE)),
+    ("scaffolding", re.compile(r"scaffolding|gerüst", re.IGNORECASE)),
+    ("heritage", re.compile(r"heritage|listed\s+building|monument", re.IGNORECASE)),
+    ("photo_quality", re.compile(r"photo\s+quality|glare|blurry|dark|finger", re.IGNORECASE)),
+)
+
+
+def _format_item_value(item: dict[str, Any], val: Any) -> Any:
+    pmap = _part_label_map(item)
+    itype = item.get("type")
+    if itype == "Radio" and isinstance(val, str):
+        return pmap.get(val, val)
+    if itype == "Checkbox" and isinstance(val, list):
+        return [pmap.get(v, v) for v in val]
+    if itype == "Image" and isinstance(val, dict):
+        return {pmap.get(k, k): len(v) for k, v in val.items() if v}
+    return val
+
+
+def _classify_flag_tag(flag: dict[str, Any]) -> str:
+    lvl = str(flag.get("level") or "")
+    txt = str(flag.get("text") or "")
+    if lvl == "conflict":
+        return "conflict"
+    if lvl == "missing":
+        return "missing"
+    for tag, pattern in _FLAG_TAG_RULES:
+        if pattern.search(txt):
+            return f"risk:{tag}"
+    return f"risk:{txt[:48].lower()}"
 
 
 def _index_items(checklist: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -172,6 +215,25 @@ def evaluate_visit_case(
         default=0.0,
     )
 
+    unexpected_fills: list[dict[str, Any]] = []
+    for item_id, item in items_by_id.items():
+        if item_id in expected_items:
+            continue
+        if item.get("type") not in FILLABLE_TYPES:
+            continue
+        res = item.get("result") or {}
+        st = res.get("status", "missing")
+        if st in ("filled", "conflict"):
+            unexpected_fills.append(
+                {
+                    "item_id": item_id,
+                    "title": item.get("title", item_id),
+                    "status": st,
+                    "value": _format_item_value(item, res.get("value")),
+                    "confidence": round(float(res.get("confidence", 0.0)), 2),
+                }
+            )
+
     return {
         "id": case["id"],
         "label": case.get("label", case["id"]),
@@ -191,6 +253,69 @@ def evaluate_visit_case(
         "risk_missing": [kw for kw in exp_risks if kw not in risk_hits],
         "max_confidence": max_conf,
         "misses": misses,
+        "unexpected_fills": unexpected_fills,
+    }
+
+
+def evaluate_cross_checklist_flags(
+    demo_visit_path: Path = DEFAULT_DEMO_VISIT_PATH,
+    second_checklist_path: Path | None = None,
+    *,
+    model: str = DEFAULT_MODEL,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """Run the same demo visit on both checklists and compare domain risk + conflict flags (T22)."""
+    demo = json.loads(demo_visit_path.read_text(encoding="utf-8"))
+    reonic_dir = demo_visit_path.parent
+    example_checklist = json.loads(
+        (reonic_dir / demo.get("checklist", "checklist.example.en.json")).read_text(encoding="utf-8")
+    )
+    if second_checklist_path is not None and second_checklist_path.is_file():
+        second_checklist = json.loads(second_checklist_path.read_text(encoding="utf-8"))
+    else:
+        second_checklist = build_second_checklist()
+
+    transcript_name = demo.get("transcript")
+    transcript = (
+        json.loads((reonic_dir / transcript_name).read_text(encoding="utf-8"))
+        if transcript_name
+        else None
+    )
+    images_dir = reonic_dir / "images"
+    photo_paths = [images_dir / fname for fname in demo.get("photos", []) if (images_dir / fname).is_file()]
+
+    ex_res = run_visit_pipeline(
+        example_checklist,
+        photo_paths,
+        transcript,
+        visit_id="demo-example-cl",
+        model=model,
+        use_cache=use_cache,
+    )
+    sec_res = run_visit_pipeline(
+        second_checklist,
+        photo_paths,
+        transcript,
+        visit_id="demo-second-cl",
+        model=model,
+        use_cache=use_cache,
+    )
+
+    ex_flags = [f for f in ex_res["flags"] if f.get("level") in ("risk", "conflict")]
+    sec_flags = [f for f in sec_res["flags"] if f.get("level") in ("risk", "conflict")]
+    ex_tags = sorted({_classify_flag_tag(f) for f in ex_flags})
+    sec_tags = sorted({_classify_flag_tag(f) for f in sec_flags})
+    only_example = sorted(set(ex_tags) - set(sec_tags))
+    only_second = sorted(set(sec_tags) - set(ex_tags))
+
+    return {
+        "same_flags": ex_tags == sec_tags,
+        "example_tags": ex_tags,
+        "second_tags": sec_tags,
+        "only_in_example": only_example,
+        "only_in_second": only_second,
+        "example_flags": [{"level": f["level"], "tag": _classify_flag_tag(f), "text": f["text"]} for f in ex_flags],
+        "second_flags": [{"level": f["level"], "tag": _classify_flag_tag(f), "text": f["text"]} for f in sec_flags],
     }
 
 
@@ -262,7 +387,11 @@ def evaluate_unseen_photos(
     }
 
 
-def format_report(visit_reports: list[dict[str, Any]], photo_report: dict[str, Any] | None) -> str:
+def format_report(
+    visit_reports: list[dict[str, Any]],
+    photo_report: dict[str, Any] | None,
+    cross_checklist: dict[str, Any] | None = None,
+) -> str:
     lines: list[str] = []
     lines.append("=== SITE VISIT COPILOT — EVAL ACCURACY TABLE ===")
     lines.append(
@@ -310,9 +439,42 @@ def format_report(visit_reports: list[dict[str, Any]], photo_report: dict[str, A
     risk_gaps = [r for r in visit_reports if r["risk_missing"]]
     if risk_gaps:
         lines.append("")
-        lines.append("--- Expected risk flag gaps (custom checklist rules land in T22) ---")
+        lines.append("--- Expected risk flag gaps ---")
         for r in risk_gaps:
             lines.append(f"  [{r['id']}] missed risk keywords: {r['risk_missing']}")
+
+    # Print unexpected fills outside the answer key (for human review, not scored)
+    lines.append("")
+    lines.append("--- Unexpected fills (outside answer key; for review, not scored) ---")
+    for r in visit_reports:
+        unexp = r.get("unexpected_fills") or []
+        if not unexp:
+            lines.append(f"  [{r['id']}] none")
+        else:
+            lines.append(f"  [{r['id']}] ({len(unexp)} item{'s' if len(unexp) != 1 else ''}):")
+            for u in unexp:
+                lines.append(
+                    f"    - {u['title']} [{u['status']}, conf={u['confidence']}]: {u['value']!r}"
+                )
+
+    if cross_checklist is not None:
+        lines.append("")
+        lines.append("=== SAME-VISIT CROSS-CHECKLIST FLAG COMPARISON (T22) ===")
+        verdict = "SAME FLAGS" if cross_checklist["same_flags"] else "DIFFERENT FLAGS"
+        lines.append(
+            f"Demo visit (example vs second checklist): {verdict} "
+            f"(example={len(cross_checklist['example_tags'])}, second={len(cross_checklist['second_tags'])})"
+        )
+        if cross_checklist["only_in_example"]:
+            lines.append(f"  Only in example checklist: {cross_checklist['only_in_example']}")
+        if cross_checklist["only_in_second"]:
+            lines.append(f"  Only in second checklist:  {cross_checklist['only_in_second']}")
+        lines.append("  Example checklist risk/conflict flags:")
+        for fl in cross_checklist["example_flags"]:
+            lines.append(f"    - [{fl['tag']}] {fl['text']}")
+        lines.append("  Second checklist risk/conflict flags:")
+        for fl in cross_checklist["second_flags"]:
+            lines.append(f"    - [{fl['tag']}] {fl['text']}")
 
     if photo_report is not None:
         lines.append("")
@@ -356,9 +518,22 @@ def run_eval(
         else None
     )
 
+    second_cl_path = testcases_dir / "checklist.custom.json"
+    cross_checklist = (
+        evaluate_cross_checklist_flags(
+            DEFAULT_DEMO_VISIT_PATH,
+            second_cl_path if second_cl_path.is_file() else None,
+            model=model,
+            use_cache=use_cache,
+        )
+        if DEFAULT_DEMO_VISIT_PATH.is_file()
+        else None
+    )
+
     payload = {
         "model": model,
         "visits": visit_reports,
+        "cross_checklist_flags": cross_checklist,
         "unseen_photos": photo_report,
     }
     if write_report:
@@ -378,5 +553,5 @@ def main() -> int:
     args = parser.parse_args()
 
     payload = run_eval(args.dir, model=args.model, use_cache=not args.no_cache)
-    print(format_report(payload["visits"], payload["unseen_photos"]))
+    print(format_report(payload["visits"], payload["unseen_photos"], payload.get("cross_checklist_flags")))
     return 0

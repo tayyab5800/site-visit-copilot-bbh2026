@@ -9,6 +9,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
@@ -1004,8 +1005,8 @@ async def add_visit_photos(visit_id: str, request: Request) -> dict[str, Any]:
             _save_upload_bytes(upload_dir, raw_name, content, forced_suffix=img_ext)
             for raw_name, content, img_ext in validated_photos
         ]
-        # Triage ONLY the newly added photo(s); reuse cached/existing results for all prior photos and transcript.
-        new_photo_results = triage_photos(new_paths, template, use_cache=True)
+        # Triage ONLY the newly added photo(s) off the event loop; reuse existing results for prior photos and transcript.
+        new_photo_results = await run_in_threadpool(triage_photos, new_paths, template, use_cache=True)
     except HTTPException:
         raise
     except Exception:

@@ -22,7 +22,7 @@ from server.pipeline.transcript import extract_checklist_questions
 logger = logging.getLogger("pipeline.concepts")
 
 DEFAULT_CACHE_DIR = REPO_ROOT / "data" / ".cache" / "checklist_concepts"
-CONCEPT_PROMPT_VERSION = "v1"
+CONCEPT_PROMPT_VERSION = "v2"
 
 # In-memory cache keyed by (fingerprint, model) so PATCH / repeated resolves cost 0 ms and 0 API calls.
 _MEMORY_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
@@ -78,6 +78,7 @@ class _PhotoSlotCodes(BaseModel):
     hp_indoor: list[str] = Field(default_factory=list, description="S-codes for planned heat pump indoor unit location.")
     hp_outdoor: list[str] = Field(default_factory=list, description="S-codes for planned heat pump outdoor unit location.")
     meter_reading: list[str] = Field(default_factory=list, description="S-codes for electricity meter 1.8.0 / 2.8.0 reading.")
+    power_of_attorney: list[str] = Field(default_factory=list, description="S-codes for signed power of attorney / Vollmacht document or photo.")
 
 
 class _ConceptMapOutput(BaseModel):
@@ -97,6 +98,26 @@ class _ConceptMapOutput(BaseModel):
     heritage: _BinaryConceptCodes = Field(default_factory=_BinaryConceptCodes)
     existing_pv: _BinaryConceptCodes = Field(default_factory=_BinaryConceptCodes)
     solar_thermal: _BinaryConceptCodes = Field(default_factory=_BinaryConceptCodes)
+    meter_number_items: list[str] = Field(
+        default_factory=list,
+        description="Freetext Q-codes asking for electricity meter number or meter serial number (not meter cabinet number).",
+    )
+    meter_location_items: list[str] = Field(
+        default_factory=list,
+        description="Freetext Q-codes asking for electricity meter location / Zählerstandort.",
+    )
+    grid_14a_items: list[str] = Field(
+        default_factory=list,
+        description="Radio/Checkbox/Freetext Q-codes asking for § 14a EnWG reduced grid fee option / module.",
+    )
+    date_of_birth_items: list[str] = Field(
+        default_factory=list,
+        description="Freetext Q-codes asking for the customer's date of birth / Geburtsdatum for grid registration.",
+    )
+    power_of_attorney_items: list[str] = Field(
+        default_factory=list,
+        description="Non-Image Q-codes asking about power of attorney / Vollmacht (Image slots go under photo_slots.power_of_attorney).",
+    )
     photo_quality_check: _PhotoQualityCodes = Field(default_factory=_PhotoQualityCodes)
     photo_slots: _PhotoSlotCodes = Field(default_factory=_PhotoSlotCodes)
 
@@ -156,8 +177,13 @@ def _build_prompt(checklist: dict[str, Any]) -> str:
         "- heritage: question asking whether the building is listed / under heritage or monument protection.\n"
         "- existing_pv: question asking whether an existing PV / solar generation system (incl. balcony solar) is already present.\n"
         "- solar_thermal: question asking whether an existing solar thermal collector system is installed.\n"
+        "- meter_number_items: freetext item(s) asking for electricity meter number or meter serial number (NOT meter cabinet number).\n"
+        "- meter_location_items: freetext item(s) asking where the electricity meter is located (meter location / Zählerstandort).\n"
+        "- grid_14a_items: question(s) asking for the § 14a EnWG reduced grid fee option / module.\n"
+        "- date_of_birth_items: freetext item(s) asking for the customer's date of birth / Geburtsdatum for grid registration.\n"
+        "- power_of_attorney_items: non-Image question item(s) asking for power of attorney / Vollmacht (photo/file slots go under photo_slots.power_of_attorney).\n"
         "- photo_quality_check: checkbox verifying photo quality (no glare, brightness, no fingers, multiple angles).\n"
-        "- photo_slots: map each S-code to its matching photo category (a slot may appear only where it truly fits).\n\n"
+        "- photo_slots: map each S-code to its matching photo category, including power_of_attorney (a slot may appear only where it truly fits).\n\n"
         "Checklist questions:\n"
         + ("\n".join(q_lines) if q_lines else "(none)")
         + "\n\nChecklist photo slots:\n"
@@ -209,6 +235,7 @@ def _decode_concept_output(
         "hp_indoor": s_ids(parsed.photo_slots.hp_indoor),
         "hp_outdoor": s_ids(parsed.photo_slots.hp_outdoor),
         "meter_reading": s_ids(parsed.photo_slots.meter_reading),
+        "power_of_attorney": s_ids(parsed.photo_slots.power_of_attorney),
     }
 
     photo_slot_items = {
@@ -244,6 +271,11 @@ def _decode_concept_output(
         "heritage": binary(parsed.heritage),
         "existing_pv": binary(parsed.existing_pv),
         "solar_thermal": binary(parsed.solar_thermal),
+        "meter_number": {"item_ids": q_ids(parsed.meter_number_items)},
+        "meter_location": {"item_ids": q_ids(parsed.meter_location_items)},
+        "grid_14a": {"item_ids": q_ids(parsed.grid_14a_items)},
+        "date_of_birth": {"item_ids": q_ids(parsed.date_of_birth_items)},
+        "power_of_attorney": {"item_ids": q_ids(parsed.power_of_attorney_items)},
         "photo_quality_check": {
             "item_ids": q_ids(parsed.photo_quality_check.item_codes),
             "no_glare_part_ids": o_ids(parsed.photo_quality_check.no_glare_options),
@@ -358,6 +390,7 @@ def heuristic_checklist_concepts(checklist: dict[str, Any]) -> dict[str, Any]:
         "hp_indoor": [],
         "hp_outdoor": [],
         "meter_reading": [],
+        "power_of_attorney": [],
     }
     for s in slots:
         txt = f"{s.item_title} {s.slot_title}".lower()
@@ -383,6 +416,8 @@ def heuristic_checklist_concepts(checklist: dict[str, Any]) -> dict[str, Any]:
             photo_slots["hp_outdoor"].append(s.part_id)
         if "1.8.0" in txt or "2.8.0" in txt or "meter readout" in txt:
             photo_slots["meter_reading"].append(s.part_id)
+        if "power of attorney" in txt or "vollmacht" in txt:
+            photo_slots["power_of_attorney"].append(s.part_id)
 
     photo_slot_items = {
         k: list(dict.fromkeys(slot_to_item[pid] for pid in pids if pid in slot_to_item))
@@ -427,6 +462,45 @@ def heuristic_checklist_concepts(checklist: dict[str, Any]) -> dict[str, Any]:
         "heritage": match_binary(lambda q: any(k in low(q) for k in ("heritage", "listed", "monument", "denkmal"))),
         "existing_pv": match_binary(lambda q: any(k in low(q) for k in ("existing pv", "current solar generation", "bestehende pv"))),
         "solar_thermal": match_binary(lambda q: "solar thermal" in low(q) or "solarthermie" in low(q)),
+        "meter_number": {
+            "item_ids": [
+                q.item_id
+                for q in questions
+                if q.item_type == "Freetext"
+                and any(k in low(q) for k in ("meter number", "meter serial", "zählernummer", "zähler-nr"))
+                and not any(ex in low(q) for ex in ("cabinet", "schrank"))
+            ]
+        },
+        "meter_location": {
+            "item_ids": [
+                q.item_id
+                for q in questions
+                if q.item_type == "Freetext"
+                and any(k in low(q) for k in ("meter location", "zählerstandort", "zählerort"))
+            ]
+        },
+        "grid_14a": {
+            "item_ids": [
+                q.item_id
+                for q in questions
+                if any(k in low(q) for k in ("14a", "reduced grid fee", "grid fee reduction"))
+            ]
+        },
+        "date_of_birth": {
+            "item_ids": [
+                q.item_id
+                for q in questions
+                if q.item_type == "Freetext"
+                and any(k in low(q) for k in ("date of birth", "geburtsdatum", "birth date"))
+            ]
+        },
+        "power_of_attorney": {
+            "item_ids": [
+                q.item_id
+                for q in questions
+                if any(k in low(q) for k in ("power of attorney", "vollmacht"))
+            ]
+        },
         "photo_quality_check": {
             "item_ids": [q.item_id for q in pq_qs],
             "no_glare_part_ids": pq_glare,

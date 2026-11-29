@@ -19,12 +19,12 @@ _PLANNING_NON_TECH_RE = re.compile(r"(competing\s+offer|wishes|when\s+should|tim
 
 _FLAG_CABINET_RE = re.compile(r"meter\s+cabinet|zählerschrank", re.IGNORECASE)
 _FLAG_SCAFFOLDING_RE = re.compile(r"scaffolding|gerüst", re.IGNORECASE)
-_FLAG_ACCESS_RE = re.compile(r"tight\s+delivery\s+access|clearance|low\s+ceiling|narrow|stairs|einbring", re.IGNORECASE)
+_FLAG_ACCESS_RE = re.compile(r"tight\s+delivery\s+access|low\s+ceiling|stairs|einbring", re.IGNORECASE)
 _FLAG_HOT_WATER_RE = re.compile(r"hot[-\s]?water|warmwasser|instantaneous|durchlauferhitzer", re.IGNORECASE)
 _FLAG_ASBESTOS_RE = re.compile(r"asbest|eternit|fibre\s+cement|fiber\s+cement", re.IGNORECASE)
 _FLAG_NOISE_RE = re.compile(r"neighbou?r|noise|schall|abstand", re.IGNORECASE)
 _FLAG_ROOF_OBSTACLE_RE = re.compile(r"roof\s+obstacles|shading|tile\s+condition|verschattung", re.IGNORECASE)
-_FLAG_MAIN_FUSE_RE = re.compile(r"main\s+fuse|hausanschluss|hak", re.IGNORECASE)
+_FLAG_MAIN_FUSE_RE = re.compile(r"main\s+fuse|hausanschluss|\bhak\b", re.IGNORECASE)
 
 
 def _clean_label(text: str) -> str:
@@ -314,18 +314,16 @@ def compute_handoff(
                     status="warn",
                     item_ids=iids,
                 )
-        elif lvl == "conflict":
-            first_title = _clean_label(str(items_by_id[iids[0]].get("title") or "Conflict")) if iids and iids[0] in items_by_id else "Conflicting answer"
-            _add_entry(
-                offer_entries,
-                label=first_title,
-                reason="Confirm conflicting statement before sending quote",
-                status="warn",
-                item_ids=iids,
-            )
 
     # --- 3. GRID REGISTRATION ---
     grid_entries: list[dict[str, Any]] = []
+    grid_field_item_ids: set[str] = set()
+    for gkey in ("meter_number", "meter_location", "grid_14a", "date_of_birth", "power_of_attorney"):
+        grid_field_item_ids.update((concepts.get(gkey) or {}).get("item_ids", []))
+    photo_slots = concepts.get("photo_slots") or {}
+    poa_slot_ids = set(photo_slots.get("power_of_attorney", []))
+    poa_slot_item_ids = set(slot_items.get("power_of_attorney", []))
+    meter_slot_ids = set(photo_slots.get("meter_reading", []))
     meter_slot_item_ids = set(slot_items.get("meter_reading", []))
     hak_slot_item_ids = set(slot_items.get("service_connection_box", []))
 
@@ -334,7 +332,13 @@ def compute_handoff(
         res = item.get("result")
         if not res:
             continue
-        in_grid = bool(_GRID_BLOCK_RE.search(bname)) or iid in meter_slot_item_ids or iid in hak_slot_item_ids
+        in_grid = (
+            bool(_GRID_BLOCK_RE.search(bname))
+            or iid in grid_field_item_ids
+            or iid in poa_slot_item_ids
+            or iid in meter_slot_item_ids
+            or iid in hak_slot_item_ids
+        )
         if not in_grid:
             continue
 
@@ -342,14 +346,14 @@ def compute_handoff(
         title = str(item.get("title") or iid)
         if itype == "Image":
             val = res.get("value") if isinstance(res.get("value"), dict) else {}
-            is_poa = bool(_POA_RE.search(title))
-            is_meter_img = iid in meter_slot_item_ids or bool(_METER_PHOTO_RE.search(title))
+            title_is_poa = bool(_POA_RE.search(title))
+            title_is_meter = bool(_METER_PHOTO_RE.search(title))
             for part in item.get("parts", []):
                 ptitle = str(part.get("title") or title)
                 pid = str(part.get("id") or "")
                 part_files = val.get(pid) or []
-                part_is_poa = is_poa or bool(_POA_RE.search(ptitle))
-                part_is_meter = is_meter_img or bool(_METER_PHOTO_RE.search(ptitle))
+                part_is_poa = pid in poa_slot_ids or title_is_poa or bool(_POA_RE.search(ptitle))
+                part_is_meter = pid in meter_slot_ids or title_is_meter or bool(_METER_PHOTO_RE.search(ptitle))
 
                 if part_is_poa and not part_files:
                     _add_entry(
@@ -377,7 +381,8 @@ def compute_handoff(
                 )
         else:
             status = res.get("status")
-            if status == "missing" and _GRID_KEY_FIELD_RE.search(title):
+            is_grid_key = iid in grid_field_item_ids or bool(_GRID_KEY_FIELD_RE.search(title))
+            if status == "missing" and is_grid_key:
                 _add_entry(
                     grid_entries,
                     label=_clean_label(title),
@@ -385,7 +390,7 @@ def compute_handoff(
                     status="blocked",
                     item_ids=[iid],
                 )
-            elif status == "conflict" and _GRID_KEY_FIELD_RE.search(title):
+            elif status == "conflict" and is_grid_key:
                 _add_entry(
                     grid_entries,
                     label=_clean_label(title),
