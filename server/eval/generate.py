@@ -12,7 +12,7 @@ from google import genai
 from pydantic import BaseModel, Field
 
 from server.eval.second_checklist import build_second_checklist
-from server.security import confined_path, write_bytes_no_follow
+from server.security import confined_path, write_file_under
 from server.pipeline.photos import (
     DEFAULT_MODEL,
     FALLBACK_MODEL,
@@ -31,8 +31,8 @@ DATA_ROOT = REPO_ROOT / "data"
 
 
 def _write_text(out_dir: Path, path: Path, text: str) -> None:
-    """Write a generated artifact inside out_dir, never through a symlink."""
-    write_bytes_no_follow(confined_path(out_dir, path.relative_to(out_dir)), text.encode("utf-8"))
+    """Write a generated artifact inside out_dir through directory handles (no symlink swaps)."""
+    write_file_under(out_dir, path.relative_to(out_dir), text.encode("utf-8"))
 
 
 class _SegmentOut(BaseModel):
@@ -127,7 +127,7 @@ def _generate_image(client: genai.Client, prompt: str, out_path: Path) -> None:
             img = interaction.output_image
             if img is None or not img.data:
                 raise RuntimeError(f"No output_image returned by {current}")
-            write_bytes_no_follow(out_path, base64.b64decode(img.data))
+            write_file_under(DATA_ROOT, out_path, base64.b64decode(img.data))
             return
         except Exception as exc:
             last_err = exc

@@ -1873,3 +1873,70 @@ dialog.sms-dialog::backdrop {
     padding: 0.6rem 0.65rem;
   }
 }
+
+/* Installer sign-in */
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  background: var(--canvas);
+  font-family: var(--font-sans);
+}
+.login-brand {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+.login-card {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.login-card h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: var(--ink-strong);
+}
+.login-card p {
+  margin: 0;
+  color: var(--ink-body);
+  font-size: 0.9rem;
+}
+.login-label {
+  font-size: 0.8rem;
+  color: var(--ink-body);
+}
+.login-card input {
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font: inherit;
+}
+.login-card .login-error {
+  color: #b42318;
+}
+.login-submit {
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.login-submit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

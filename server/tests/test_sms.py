@@ -182,9 +182,14 @@ def test_ask_homeowner_draft_and_send_masks_phone_from_response_and_logs(monkeyp
             assert draft_data["status"] == "draft"
             assert draft_data["charCount"] <= 120
 
+            approve_res = client.post(
+                f"/visits/{visit_id}/ask",
+                json={"action": "approve", "message": draft_data["message"]},
+            )
+            assert approve_res.status_code == 200
             send_res = client.post(
                 f"/visits/{visit_id}/ask",
-                json={"action": "send", "message": draft_data["message"]},
+                json={"action": "send", "approvalId": approve_res.json()["approvalId"]},
             )
             assert send_res.status_code == 200
             sent_data = send_res.json()
@@ -236,12 +241,17 @@ def test_ask_homeowner_error_paths(monkeypatch):
         }
 
     try:
-        # Empty message rejected before Vonage call
-        empty_res = client.post(f"/visits/{visit_id}/ask", json={"action": "send", "message": "   "})
+        def approve(message: str) -> str:
+            res = client.post(f"/visits/{visit_id}/ask", json={"action": "approve", "message": message})
+            assert res.status_code == 200
+            return res.json()["approvalId"]
+
+        # Empty message can't even be approved, so it never reaches Vonage
+        empty_res = client.post(f"/visits/{visit_id}/ask", json={"action": "approve", "message": "   "})
         assert empty_res.status_code == 400
 
         # Missing Vonage env vars -> 400 with generic client message (no env key names leaked)
-        cfg_res = client.post(f"/visits/{visit_id}/ask", json={"action": "send", "message": "Hello"})
+        cfg_res = client.post(f"/visits/{visit_id}/ask", json={"action": "send", "approvalId": approve("Hello")})
         assert cfg_res.status_code == 400
         assert "not configured" in cfg_res.json()["detail"].lower()
         assert "VONAGE_API_KEY" not in cfg_res.json()["detail"]
@@ -266,7 +276,7 @@ def test_ask_homeowner_error_paths(monkeypatch):
             )
 
         monkeypatch.setattr(sms_mod.urllib.request, "urlopen", fake_reject)
-        rej_res = client.post(f"/visits/{visit_id}/ask", json={"action": "send", "message": "Hello"})
+        rej_res = client.post(f"/visits/{visit_id}/ask", json={"action": "send", "approvalId": approve("Hello")})
         assert rej_res.status_code == 502
         assert "delivery failed" in rej_res.json()["detail"].lower()
         assert "Non White-listed Destination" not in rej_res.json()["detail"]

@@ -107,6 +107,7 @@ def test_record_visit_and_most_missed_query_with_mocked_clickhouse(monkeypatch: 
     monkeypatch.setattr(store_mod, "_ch_request", fake_ch_request)
     monkeypatch.setattr(store_mod, "_SCHEMA_READY", False)
     monkeypatch.setattr(store_mod, "_UNREACHABLE_UNTIL", 0.0)
+    monkeypatch.setattr(store_mod, "is_trusted_checklist", lambda checklist: True)
 
     rec = store_mod.record_visit(_sample_visit_result("v-ch-1"))
     assert rec == {"backend": "clickhouse", "rows": 2}
@@ -164,6 +165,7 @@ def test_fallback_rows_deque_caps_at_5000(monkeypatch: pytest.MonkeyPatch) -> No
     bounded: deque[dict[str, Any]] = deque(maxlen=store_mod.MAX_FALLBACK_ROWS)
     monkeypatch.setattr(store_mod, "_FALLBACK_ROWS", bounded)
     monkeypatch.setattr(store_mod, "_UNREACHABLE_UNTIL", float("inf"))
+    monkeypatch.setattr(store_mod, "is_trusted_checklist", lambda checklist: True)
 
     assert store_mod.MAX_FALLBACK_ROWS == 5000
     assert isinstance(store_mod._FALLBACK_ROWS, deque)
@@ -178,3 +180,11 @@ def test_fallback_rows_deque_caps_at_5000(monkeypatch: pytest.MonkeyPatch) -> No
     # Oldest visits were evicted; newest visit remains.
     assert bounded[0]["visit_id"] == "v-cap-100"
     assert bounded[-1]["visit_id"] == "v-cap-2599"
+
+
+def test_uploaded_checklist_visits_never_reach_analytics(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(store_mod, "_ch_request", lambda sql, **kw: calls.append(sql) or "")
+    res = store_mod.record_visit(_sample_visit_result("v-custom-1"))
+    assert res == {"backend": "skipped", "rows": 0}
+    assert calls == []

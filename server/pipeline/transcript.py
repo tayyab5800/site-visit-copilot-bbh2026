@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ from typing import Any, Literal
 from google import genai
 from pydantic import BaseModel, Field
 
+from server.security import cache_mac_key
 from server.pipeline.photos import (
     DEFAULT_MODEL,
     FALLBACK_MODEL,
@@ -158,14 +160,39 @@ def _facts_cache_key(segments: list[dict[str, Any]], meeting_name: str, checklis
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def _revalidate_cached_facts(
+def _facts_mac(cache_key: str, facts: list[Any]) -> str:
+    blob = cache_key + "\n" + json.dumps(facts, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hmac.new(cache_mac_key(), blob.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _read_signed_facts(path: Path, cache_key: str) -> list[Any] | None:
+    """Cached facts only if this server signed them for exactly this cache key."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(doc, dict) or doc.get("v") != 1 or not isinstance(doc.get("facts"), list):
+        return None
+    if not hmac.compare_digest(str(doc.get("mac", "")), _facts_mac(cache_key, doc["facts"])):
+        logger.warning("ignoring transcript cache file with a bad signature: %s", path.name)
+        return None
+    return doc["facts"]
+
+
+def _write_signed_facts(path: Path, cache_key: str, facts: list[Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    doc = {"v": 1, "mac": _facts_mac(cache_key, facts), "facts": facts}
+    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _rebuild_cached_facts(
     facts: Any, segments: list[dict[str, Any]], questions: list[ChecklistQuestion]
 ) -> list[dict[str, Any]]:
-    """Keep only cached facts that still check out: known items and options, quotes found verbatim in the transcript."""
+    """Rebuild every field of a cached fact from the checklist and transcript; drop anything that doesn't fit."""
     if not isinstance(facts, list):
         return []
     by_item = {q.item_id: q for q in questions}
-    kept: list[dict[str, Any]] = []
+    rebuilt: list[dict[str, Any]] = []
     for fact in facts:
         if not isinstance(fact, dict):
             continue
@@ -173,23 +200,42 @@ def _revalidate_cached_facts(
         question = by_item.get(item_id) if item_id else None
         if item_id and question is None:
             continue
-        allowed_parts = {o.part_id for o in question.options} if question else set()
-        if any(pid not in allowed_parts for pid in fact.get("proposed_part_ids") or []):
+        allowed_parts = [o.part_id for o in question.options] if question else []
+        cached_parts = fact.get("proposed_part_ids") or []
+        if not isinstance(cached_parts, list) or any(pid not in allowed_parts for pid in cached_parts):
             continue
         evidence = []
         for ev in fact.get("evidence") or []:
             idx = ev.get("segment") if isinstance(ev, dict) else None
             quote = ev.get("quote") if isinstance(ev, dict) else None
-            if (
-                isinstance(idx, int)
-                and isinstance(quote, str)
-                and 0 <= idx < len(segments)
-                and _find_verbatim_substring(quote, segments[idx]["text"]) is not None
-            ):
-                evidence.append({**ev, "time": segments[idx]["timeSeconds"]})
-        if evidence:
-            kept.append({**fact, "evidence": evidence})
-    return kept
+            if not (isinstance(idx, int) and isinstance(quote, str) and 0 <= idx < len(segments)):
+                continue
+            matched = _find_verbatim_substring(quote, segments[idx]["text"])
+            if matched is not None:
+                evidence.append(
+                    {"kind": "transcript", "segment": idx, "time": segments[idx]["timeSeconds"], "quote": matched}
+                )
+        if not evidence:
+            continue
+        try:
+            confidence = max(0.0, min(1.0, float(fact.get("confidence", 0.0))))
+        except (TypeError, ValueError):
+            continue
+        entry: dict[str, Any] = {
+            "item_id": question.item_id if question else None,
+            "item_title": question.title if question else None,
+            "item_type": question.item_type if question else None,
+            "proposed_part_ids": list(cached_parts),
+            "proposed_text": str(fact["proposed_text"])[:2000] if fact.get("proposed_text") else None,
+            "fact": str(fact.get("fact") or "")[:2000],
+            "speaker_role": str(fact.get("speaker_role") or "unknown")[:40],
+            "confidence": round(confidence, 3),
+            "evidence": evidence,
+        }
+        if fact.get("note"):
+            entry["note"] = str(fact["note"])[:2000]
+        rebuilt.append(entry)
+    return rebuilt
 
 
 def _format_transcript(segments: list[dict[str, Any]]) -> str:
@@ -373,14 +419,12 @@ def extract_transcript_facts(
     questions = extract_checklist_questions(checklist)
     q_by_code = {q.code: q for q in questions}
 
-    cache_path = (
-        _cache_file_path(cache_dir, _facts_cache_key(segments, meeting_name, checklist), model)
-        if (use_cache and cache_dir is not None)
-        else None
-    )
+    cache_key = _facts_cache_key(segments, meeting_name, checklist)
+    cache_path = _cache_file_path(cache_dir, cache_key, model) if (use_cache and cache_dir is not None) else None
     if cache_path is not None and cache_path.is_file():
-        cached = json.loads(cache_path.read_text(encoding="utf-8"))
-        return _revalidate_cached_facts(cached, segments, questions)
+        cached = _read_signed_facts(cache_path, cache_key)
+        if cached is not None:
+            return _rebuild_cached_facts(cached, segments, questions)
 
     if client is None:
         _load_dotenv_if_needed()
@@ -444,11 +488,7 @@ def extract_transcript_facts(
         grounded_facts.append(entry)
 
     if cache_path is not None:
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(
-            json.dumps(grounded_facts, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        _write_signed_facts(cache_path, cache_key, grounded_facts)
 
     return grounded_facts
 

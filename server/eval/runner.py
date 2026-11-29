@@ -8,7 +8,7 @@ from typing import Any
 from server.eval.second_checklist import build_second_checklist
 from server.pipeline.photos import DEFAULT_MODEL, REPO_ROOT, triage_photos
 from server.pipeline.resolve import run_visit_pipeline
-from server.security import confined_path, write_bytes_no_follow
+from server.security import confined_path, write_file_under
 
 logger = logging.getLogger("eval.runner")
 
@@ -547,8 +547,9 @@ def run_eval(
         "unseen_photos": photo_report,
     }
     if write_report:
-        write_bytes_no_follow(
-            confined_path(testcases_dir, "eval_report.json"),
+        write_file_under(
+            testcases_dir,
+            "eval_report.json",
             (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
         )
     return payload

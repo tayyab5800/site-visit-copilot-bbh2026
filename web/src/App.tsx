@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AskHomeownerDialog } from "./components/AskHomeownerDialog";
 import { ChecklistView } from "./components/ChecklistView";
 import { UploadForm } from "./components/UploadForm";
+import { LoginCard } from "./components/LoginCard";
 import { FALLBACK_MOCK_VISIT } from "./mock";
 import type { SmsDraft, SmsSentResult, VisitResult } from "./types";
 
@@ -47,6 +48,17 @@ export function App() {
   );
   const [lastSms, setLastSms] = useState<SmsSentResult | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [needsLogin, setNeedsLogin] = useState(false);
+
+  // Any 401 means the session ended: show the sign-in screen instead of an error.
+  const apiFetch = useCallback(async (url: string, init?: RequestInit) => {
+    const res = await fetch(url, init);
+    if (res.status === 401) {
+      setNeedsLogin(true);
+      throw new Error("please sign in again");
+    }
+    return res;
+  }, []);
 
   const pollAbortRef = useRef<AbortController | null>(null);
 
@@ -81,8 +93,9 @@ export function App() {
     setErrorMsg(null);
     try {
       const res = await fetch(`${API_BASE}/visits/sample`);
-      if (res.status === 401 || res.status === 503) {
-        throw new Error("no API access: start the API server, then reload this page");
+      if (res.status === 401) {
+        setNeedsLogin(true);
+        return;
       }
       if (!res.ok) {
         throw new Error(await readErrorDetail(res));
@@ -123,7 +136,7 @@ export function App() {
       setUploadStatus("Uploading files and starting site-visit analysis…");
 
       try {
-        const postRes = await fetch(`${API_BASE}/visits`, {
+        const postRes = await apiFetch(`${API_BASE}/visits`, {
           method: "POST",
           body: formData,
           signal: controller.signal,
@@ -167,7 +180,7 @@ export function App() {
           });
           if (controller.signal.aborted) return;
 
-          const pollRes = await fetch(
+          const pollRes = await apiFetch(
             `${API_BASE}/visits/${encodeURIComponent(visitId)}`,
             { signal: controller.signal }
           );
@@ -214,7 +227,7 @@ export function App() {
       setSavingItems((prev) => ({ ...prev, [itemId]: true }));
       setErrorMsg(null);
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/items/${encodeURIComponent(itemId)}`,
           {
             method: "PATCH",
@@ -254,7 +267,7 @@ export function App() {
         for (const f of files) {
           formData.append("photos", f);
         }
-        const res = await fetch(
+        const res = await apiFetch(
           `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/photos`,
           {
             method: "POST",
@@ -286,7 +299,7 @@ export function App() {
     setSmsError(null);
     setDialogSentSms(null);
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/ask`,
         {
           method: "POST",
@@ -314,14 +327,22 @@ export function App() {
       setSendingSms(true);
       setSmsError(null);
       try {
-        const res = await fetch(
-          `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/ask`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "send", message }),
-          }
-        );
+        // The server sends only text it approved for this visit, once.
+        const askUrl = `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/ask`;
+        const approveRes = await apiFetch(askUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "approve", message }),
+        });
+        if (!approveRes.ok) {
+          throw new Error(await readErrorDetail(approveRes));
+        }
+        const { approvalId } = (await approveRes.json()) as { approvalId: string };
+        const res = await apiFetch(askUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "send", approvalId }),
+        });
         if (!res.ok) {
           throw new Error(await readErrorDetail(res));
         }
@@ -346,6 +367,21 @@ export function App() {
   }, []);
 
   const showUploadPanel = uploadOpen || analyzing || Boolean(uploadError);
+
+  if (needsLogin) {
+    return (
+      <div className="login-page">
+        <p className="login-brand">Site Visit Copilot · for Reonic</p>
+        <LoginCard
+          apiBase={API_BASE}
+          onSignedIn={() => {
+            setNeedsLogin(false);
+            void loadSample();
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="app-frame">

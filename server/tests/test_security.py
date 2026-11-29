@@ -7,19 +7,27 @@ from server import main as server_main
 from server import security
 from server.main import app
 from server.pipeline.concepts import _sanitize_cached_map
-from server.pipeline.transcript import _revalidate_cached_facts
+from server.pipeline.transcript import _read_signed_facts, _rebuild_cached_facts, _write_signed_facts
 from server.store import _clickhouse_endpoint
 
 TOKEN = "t" * 40
+PASSWORD = "correct-horse-battery"
 UNKNOWN_VISIT = "00000000-0000-4000-8000-000000000000"
 client = TestClient(app)
 
 
 @pytest.fixture
 def real_auth(monkeypatch):
-    app.dependency_overrides.pop(security.require_api_token, None)
+    app.dependency_overrides.pop(security.require_auth, None)
     monkeypatch.setenv(security.TOKEN_ENV, TOKEN)
-    monkeypatch.setattr(security, "_TOKEN", None)
+    monkeypatch.setenv(security.LOGIN_ENV, PASSWORD)
+    monkeypatch.setattr(security, "_SECRETS", {})
+    monkeypatch.setattr(security, "_SESSIONS", {})
+
+
+def _session_cookie(res) -> str:
+    cookie = res.headers["set-cookie"]
+    return cookie.split(";", 1)[0]
 
 
 def _fake_visit(visit_id: str, **fields) -> None:
@@ -47,9 +55,9 @@ def test_valid_token_passes_and_health_stays_public(real_auth) -> None:
 
 
 def test_short_token_fails_closed_with_503(monkeypatch) -> None:
-    app.dependency_overrides.pop(security.require_api_token, None)
+    app.dependency_overrides.pop(security.require_auth, None)
     monkeypatch.setenv(security.TOKEN_ENV, "short")
-    monkeypatch.setattr(security, "_TOKEN", None)
+    monkeypatch.setattr(security, "_SECRETS", {})
     res = client.get(f"/visits/{UNKNOWN_VISIT}", headers={"Authorization": "Bearer short"})
     assert res.status_code == 503
 
@@ -59,7 +67,7 @@ def test_generated_token_file_is_owner_only(monkeypatch, tmp_path: Path) -> None
     monkeypatch.delenv(security.TOKEN_ENV, raising=False)
     monkeypatch.setattr(security, "_env_file_value", lambda key: "")
     monkeypatch.setattr(security, "TOKEN_FILE", token_file)
-    monkeypatch.setattr(security, "_TOKEN", None)
+    monkeypatch.setattr(security, "_SECRETS", {})
     assert len(security.api_token()) >= security.MIN_TOKEN_CHARS
     assert token_file.stat().st_mode & 0o777 == 0o600
 
@@ -125,19 +133,60 @@ def test_second_voice_note_while_busy_gets_429() -> None:
         server_main._VOICE_SLOT.release()
 
 
-def test_sms_sends_are_capped_per_hour(monkeypatch) -> None:
-    visit_id = "44444444-4444-4444-8444-444444444444"
+def test_sms_send_needs_a_fresh_approval_for_this_visit(monkeypatch) -> None:
+    visit_a, visit_b = "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"
+    sent: list[str] = []
+    monkeypatch.setattr(
+        server_main, "send_vonage_sms", lambda message: sent.append(message) or {"messageId": "m-1", "status": "sent"}
+    )
+    empty = {"checklist": {"blocks": []}, "photos": [], "flags": []}
+    _fake_visit(visit_a, result={"visitId": visit_a, **empty})
+    _fake_visit(visit_b, result={"visitId": visit_b, **empty})
+    try:
+        ask_a = f"/visits/{visit_a}/ask"
+        assert client.post(ask_a, json={"action": "send", "message": "Hi"}).status_code == 400
+        approval = client.post(ask_a, json={"action": "approve", "message": "Please send the meter photo."}).json()
+        other_visit = client.post(f"/visits/{visit_b}/ask", json={"action": "send", "approvalId": approval["approvalId"]})
+        assert other_visit.status_code == 400
+        ok = client.post(ask_a, json={"action": "send", "approvalId": approval["approvalId"], "message": "changed"})
+        assert ok.status_code == 200
+        assert sent == ["Please send the meter photo."]
+        assert client.post(ask_a, json={"action": "send", "approvalId": approval["approvalId"]}).status_code == 400
+    finally:
+        _drop_visit(visit_a)
+        _drop_visit(visit_b)
+
+
+def test_sms_sends_are_capped_per_visit(monkeypatch) -> None:
+    visit_id = "66666666-6666-4666-8666-666666666666"
     monkeypatch.setattr(server_main, "send_vonage_sms", lambda message: {"messageId": "m-1", "status": "sent"})
     _fake_visit(visit_id, result={"visitId": visit_id, "checklist": {"blocks": []}, "photos": [], "flags": []})
     try:
-        codes = [
-            client.post(f"/visits/{visit_id}/ask", json={"action": "send", "message": "Hello"}).status_code
-            for _ in range(server_main.SMS_PER_HOUR + 1)
-        ]
-        assert codes[:-1] == [200] * server_main.SMS_PER_HOUR
-        assert codes[-1] == 429
+        codes = []
+        for _ in range(server_main.SMS_PER_VISIT_HOUR + 1):
+            approval = client.post(f"/visits/{visit_id}/ask", json={"action": "approve", "message": "Hello"}).json()
+            res = client.post(f"/visits/{visit_id}/ask", json={"action": "send", "approvalId": approval["approvalId"]})
+            codes.append(res.status_code)
+        assert codes == [200] * server_main.SMS_PER_VISIT_HOUR + [429]
     finally:
         _drop_visit(visit_id)
+
+
+def test_login_sets_a_strict_httponly_session_and_logout_ends_it(real_auth) -> None:
+    assert client.post("/auth/login", json={"password": "wrong-password-123"}).status_code == 401
+    res = client.post("/auth/login", json={"password": PASSWORD})
+    assert res.status_code == 200
+    raw = res.headers["set-cookie"].lower()
+    assert "httponly" in raw and "samesite=strict" in raw and "secure" in raw
+    cookie = _session_cookie(res)
+    assert client.get(f"/visits/{UNKNOWN_VISIT}", headers={"Cookie": cookie}).status_code == 404
+    assert client.post("/auth/logout", headers={"Cookie": cookie}).status_code == 200
+    assert client.get(f"/visits/{UNKNOWN_VISIT}", headers={"Cookie": cookie}).status_code == 401
+
+
+def test_login_attempts_are_rate_limited(real_auth) -> None:
+    codes = [client.post("/auth/login", json={"password": "wrong-password-123"}).status_code for _ in range(6)]
+    assert codes == [401] * 5 + [429]
 
 
 def test_validation_errors_do_not_echo_input() -> None:
@@ -165,16 +214,50 @@ def test_clickhouse_only_reaches_local_or_cloud_hosts() -> None:
             _clickhouse_endpoint(bad)
 
 
-def test_cached_facts_need_verbatim_quotes_and_known_items() -> None:
+def test_cached_facts_are_rebuilt_from_transcript_and_checklist() -> None:
     segments = [{"index": 0, "timeSeconds": 1.0, "speaker": "A", "text": "The meter cabinet is old."}]
     good = {
         "item_id": None,
+        "item_title": "injected title",
         "proposed_part_ids": [],
-        "evidence": [{"kind": "transcript", "segment": 0, "time": 1.0, "quote": "meter cabinet is old"}],
+        "fact": "Old cabinet",
+        "confidence": 7,
+        "extra": "<script>",
+        "evidence": [{"kind": "transcript", "segment": 0, "time": 99, "quote": "meter cabinet is old"}],
     }
     fake = {**good, "evidence": [{"kind": "transcript", "segment": 0, "time": 1.0, "quote": "no asbestos at all"}]}
     unknown_item = {**good, "item_id": "not-in-this-checklist"}
-    assert _revalidate_cached_facts([good, fake, unknown_item], segments, []) == [good]
+    rebuilt = _rebuild_cached_facts([good, fake, unknown_item], segments, [])
+    assert len(rebuilt) == 1
+    assert rebuilt[0]["item_title"] is None and "extra" not in rebuilt[0]
+    assert rebuilt[0]["confidence"] == 1.0
+    assert rebuilt[0]["evidence"] == [{"kind": "transcript", "segment": 0, "time": 1.0, "quote": "meter cabinet is old"}]
+
+
+def test_tampered_transcript_cache_file_is_ignored(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(security, "CACHE_KEY_FILE", tmp_path / "cache_key")
+    monkeypatch.setattr(security, "_SECRETS", {})
+    path = tmp_path / "facts.json"
+    facts = [{"item_id": None, "fact": "x", "evidence": []}]
+    _write_signed_facts(path, "k" * 64, facts)
+    assert _read_signed_facts(path, "k" * 64) == facts
+    assert _read_signed_facts(path, "j" * 64) is None
+    doc = path.read_text(encoding="utf-8").replace('"x"', '"poisoned"')
+    path.write_text(doc, encoding="utf-8")
+    assert _read_signed_facts(path, "k" * 64) is None
+
+
+def test_write_file_under_refuses_symlinked_folders(tmp_path: Path) -> None:
+    base = tmp_path / "out"
+    base.mkdir()
+    security.write_file_under(base, "visits/a.json", b"{}")
+    assert (base / "visits" / "a.json").read_bytes() == b"{}"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (base / "photos").symlink_to(outside)
+    with pytest.raises((ValueError, OSError)):
+        security.write_file_under(base, "photos/x.jpeg", b"img")
+    assert not (outside / "x.jpeg").exists()
 
 
 def test_cached_concept_map_keeps_only_known_ids() -> None:

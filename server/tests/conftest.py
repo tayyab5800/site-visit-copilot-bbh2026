@@ -8,7 +8,7 @@ from server.main import app
 def _feature_tests_skip_token_check():
     """Feature tests call the API without a token; test_security.py removes this override to test auth."""
     security.LIMITER.reset()
-    app.dependency_overrides[security.require_api_token] = lambda: None
+    app.dependency_overrides[security.require_auth] = lambda: None
     yield
-    app.dependency_overrides.pop(security.require_api_token, None)
+    app.dependency_overrides.pop(security.require_auth, None)
     security.LIMITER.reset()

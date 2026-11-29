@@ -12,7 +12,9 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
+from server.pipeline.concepts import checklist_structure_fingerprint
 from server.pipeline.photos import REPO_ROOT, _load_dotenv_if_needed
+from server.security import DATA_DIR, confined_path
 
 logger = logging.getLogger("server.store")
 
@@ -20,6 +22,19 @@ FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
 DEFAULT_CLICKHOUSE_URL = "http://127.0.0.1:8123"
 # Analytics only ever go to a local ClickHouse or a ClickHouse Cloud service, never to another host.
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# Only visits on the server's own checklist feed the shared analytics; uploaded checklists never do.
+TRUSTED_CHECKLIST_PATH = REPO_ROOT / "data" / "reonic" / "checklist.example.en.json"
+_TRUSTED_FINGERPRINT: str | None = None
+
+
+def is_trusted_checklist(checklist: dict[str, Any]) -> bool:
+    global _TRUSTED_FINGERPRINT
+    if _TRUSTED_FINGERPRINT is None:
+        if not TRUSTED_CHECKLIST_PATH.is_file():
+            return False
+        trusted = json.loads(TRUSTED_CHECKLIST_PATH.read_text(encoding="utf-8"))
+        _TRUSTED_FINGERPRINT = checklist_structure_fingerprint(trusted)
+    return checklist_structure_fingerprint(checklist) == _TRUSTED_FINGERPRINT
 TABLE_NAME = "visit_item_results"
 MAX_FALLBACK_ROWS = 5000
 
@@ -159,6 +174,9 @@ def record_visit(
 ) -> dict[str, Any]:
     """Insert one analytics row per fillable item result into ClickHouse (graceful offline fallback)."""
     global _UNREACHABLE_UNTIL
+    if not is_trusted_checklist(visit_result.get("checklist") or {}):
+        logger.info("analytics skipped for visit=%s: uploaded checklist", visit_result.get("visitId"))
+        return {"backend": "skipped", "rows": 0}
     rows = extract_item_rows(visit_result)
     if not rows:
         return {"backend": "none", "rows": 0}
@@ -295,9 +313,10 @@ def _seed_cached_visits() -> int:
     demo_path = reonic / "demo_visit.json"
     if demo_path.is_file():
         demo = json.loads(demo_path.read_text(encoding="utf-8"))
-        cl = json.loads((reonic / demo["checklist"]).read_text(encoding="utf-8"))
-        tx = json.loads((reonic / demo["transcript"]).read_text(encoding="utf-8"))
-        photos = [reonic / "images" / p for p in demo.get("photos", []) if (reonic / "images" / p).is_file()]
+        cl = json.loads(confined_path(reonic, demo["checklist"]).read_text(encoding="utf-8"))
+        tx = json.loads(confined_path(reonic, demo["transcript"]).read_text(encoding="utf-8"))
+        photos = [confined_path(reonic / "images", p) for p in demo.get("photos", [])]
+        photos = [p for p in photos if p.is_file()]
         res = run_visit_pipeline(cl, photos, tx, visit_id="demo-sample", use_cache=True)
         record_visit(res)
         seeded += 1
@@ -305,9 +324,9 @@ def _seed_cached_visits() -> int:
     visits_dir = reonic / "testcases" / "visits"
     if visits_dir.is_dir():
         for case_path in sorted(visits_dir.glob("*.json")):
-            case = json.loads(case_path.read_text(encoding="utf-8"))
-            cl = json.loads((REPO_ROOT / case["checklist_path"]).read_text(encoding="utf-8"))
-            tx = json.loads((REPO_ROOT / case["transcript_path"]).read_text(encoding="utf-8"))
+            case = json.loads(confined_path(visits_dir, case_path.name).read_text(encoding="utf-8"))
+            cl = json.loads(confined_path(DATA_DIR, REPO_ROOT / case["checklist_path"]).read_text(encoding="utf-8"))
+            tx = json.loads(confined_path(DATA_DIR, REPO_ROOT / case["transcript_path"]).read_text(encoding="utf-8"))
             res = run_visit_pipeline(cl, [], tx, visit_id=case["id"], use_cache=True)
             record_visit(res)
             seeded += 1

@@ -2,7 +2,9 @@ import copy
 import json
 import logging
 import re
+import secrets
 import shutil
+import time
 import threading
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
@@ -10,11 +12,11 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.datastructures import FormData, UploadFile
 
 from server.pipeline.photos import triage_photos
@@ -28,7 +30,19 @@ from server.pipeline.voice import (
     transcribe_audio_file,
 )
 from server.sms import VonageConfigError, VonageSendError, draft_homeowner_sms, send_vonage_sms
-from server.security import api_token, check_rate, rate_limit, require_api_token
+from server.security import (
+    SESSION_COOKIE,
+    SESSION_TTL_S,
+    api_token,
+    cache_mac_key,
+    check_login_password,
+    check_rate,
+    create_session,
+    end_session,
+    login_password,
+    rate_limit,
+    require_auth,
+)
 from server.store import query_most_missed_items, record_visit
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -61,6 +75,9 @@ _HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b
 _VISIT_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 SMS_PER_HOUR = 5
 SMS_PER_DAY = 20
+SMS_PER_VISIT_HOUR = 3
+SMS_APPROVAL_TTL_S = 600
+MAX_SMS_APPROVALS = 200
 
 
 def _delete_upload_dir(visit_id: str) -> None:
@@ -90,17 +107,20 @@ def _cleanup_orphan_uploads() -> None:
 async def _lifespan(_app: FastAPI):
     _cleanup_orphan_uploads()
     try:
-        api_token()  # create the local token file now, so the web proxy has it before the first request
+        # Create the local secret files at startup (service token, installer password, cache key).
+        api_token()
+        login_password()
+        cache_mac_key()
     except (RuntimeError, OSError) as exc:
-        logger.error("api token unavailable: %s", exc)
+        logger.error("server secrets unavailable: %s", exc)
     yield
 
 
-# No CORS: the browser reaches the API only through the web app's same-origin proxy, which adds the token.
+# No CORS: the browser reaches the API only through the web app's same-origin proxy, signed in by cookie.
 app = FastAPI(
     title="Site Visit Copilot API",
     lifespan=_lifespan,
-    dependencies=[Depends(require_api_token), Depends(rate_limit("all", 600, 60))],
+    dependencies=[Depends(require_auth), Depends(rate_limit("all", 600, 60))],
 )
 
 
@@ -132,8 +152,40 @@ class ItemPatchRequest(BaseModel):
 
 
 class AskHomeownerRequest(BaseModel):
-    action: Literal["draft", "send"] = "draft"
+    action: Literal["draft", "approve", "send"] = "draft"
     message: str | None = None
+    approvalId: str | None = None
+
+
+class LoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+# Server-issued, single-use approvals: a send delivers exactly the text the installer approved for that visit.
+_SMS_APPROVALS: dict[str, dict[str, Any]] = {}
+_SMS_APPROVALS_LOCK = threading.Lock()
+
+
+def _issue_sms_approval(visit_id: str, message: str) -> str:
+    now = time.time()
+    approval_id = secrets.token_urlsafe(16)
+    with _SMS_APPROVALS_LOCK:
+        for aid in [aid for aid, a in _SMS_APPROVALS.items() if a["expires"] <= now]:
+            del _SMS_APPROVALS[aid]
+        while len(_SMS_APPROVALS) >= MAX_SMS_APPROVALS:
+            _SMS_APPROVALS.pop(next(iter(_SMS_APPROVALS)))
+        _SMS_APPROVALS[approval_id] = {"visit_id": visit_id, "message": message, "expires": now + SMS_APPROVAL_TTL_S}
+    return approval_id
+
+
+def _redeem_sms_approval(approval_id: str | None, visit_id: str) -> str:
+    """Return the approved text and burn the approval; refuse unknown, expired or other-visit approvals."""
+    with _SMS_APPROVALS_LOCK:
+        approval = _SMS_APPROVALS.get(approval_id or "")
+        if approval is None or approval["visit_id"] != visit_id or approval["expires"] <= time.time():
+            raise HTTPException(status_code=400, detail="Approve the SMS text before sending it.")
+        del _SMS_APPROVALS[approval_id]
+    return approval["message"]
 
 
 def _load_json(path: Path, hint: str) -> dict[str, Any]:
@@ -614,6 +666,41 @@ async def _parse_json_form_field(field: Any, field_name: str) -> Any:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.post("/auth/login", dependencies=[Depends(rate_limit("login", 5, 60))])
+def login(body: LoginRequest, response: Response) -> dict[str, bool]:
+    try:
+        ok = check_login_password(body.password)
+    except (RuntimeError, OSError) as exc:
+        logger.error("login unavailable: %s", exc)
+        raise HTTPException(status_code=503, detail="Sign-in is not configured on the server.") from exc
+    if not ok:
+        logger.warning("failed sign-in attempt")
+        raise HTTPException(status_code=401, detail="Wrong password.")
+    response.set_cookie(
+        SESSION_COOKIE,
+        create_session(),
+        max_age=SESSION_TTL_S,
+        httponly=True,
+        secure=True,
+        samesite="strict",
+        path="/",
+    )
+    logger.info("installer signed in")
+    return {"signedIn": True}
+
+
+@app.post("/auth/logout")
+def logout(request: Request, response: Response) -> dict[str, bool]:
+    end_session(request.cookies.get(SESSION_COOKIE))
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    return {"signedIn": False}
+
+
+@app.get("/auth/session")
+def session_status() -> dict[str, bool]:
+    return {"signedIn": True}
 
 
 @app.get("/analytics/most-missed", dependencies=[Depends(rate_limit("analytics", 30, 60))])
@@ -1112,14 +1199,22 @@ def ask_homeowner(
         logger.info("drafted homeowner sms visit=%s missing=%d chars=%d", visit_id, len(draft["missingItems"]), draft["charCount"])
         return draft
 
-    if not req.message or not req.message.strip():
-        raise HTTPException(status_code=400, detail="Message text is required to send SMS.")
-    # Each send costs Vonage credit: cap per client per hour and for the whole server per day.
+    if req.action == "approve":
+        message = (req.message or "").strip()
+        if not 1 <= len(message) <= 320:
+            raise HTTPException(status_code=400, detail="SMS message must be between 1 and 320 characters.")
+        approval_id = _issue_sms_approval(visit_id, message)
+        logger.info("approved homeowner sms visit=%s chars=%d", visit_id, len(message))
+        return {"approvalId": approval_id, "message": message, "expiresInSeconds": SMS_APPROVAL_TTL_S}
+
+    # Each send costs Vonage credit: cap per client per hour, per visit per hour, and per server per day.
     check_rate("sms-hour", request.client.host if request.client else "unknown", SMS_PER_HOUR, 3600)
+    check_rate("sms-visit", visit_id, SMS_PER_VISIT_HOUR, 3600)
     check_rate("sms-day", "server", SMS_PER_DAY, 86400)
+    message = _redeem_sms_approval(req.approvalId, visit_id)
 
     try:
-        sent = send_vonage_sms(req.message)
+        sent = send_vonage_sms(message)
     except ValueError as exc:
         logger.warning("ask homeowner invalid message visit=%s: %s", visit_id, exc)
         raise HTTPException(status_code=400, detail="SMS message must be between 1 and 320 characters.") from exc
@@ -1130,6 +1225,7 @@ def ask_homeowner(
         logger.error("ask homeowner sms delivery failed visit=%s: %s", visit_id, exc)
         raise HTTPException(status_code=502, detail="SMS delivery failed. Please try again.") from exc
 
+    logger.info("sent homeowner sms visit=%s chars=%d", visit_id, len(message))
     response = {"visitId": visit_id, **sent}
     with VISITS_LOCK:
         current = VISITS.get(visit_id)
