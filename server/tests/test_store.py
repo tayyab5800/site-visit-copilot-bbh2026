@@ -156,3 +156,25 @@ def test_tavily_source_lookup_caches_and_attaches_to_risk_flags(
     cab_flags = [f for f in flags if f["level"] == "risk" and "meter cabinet" in f["text"].lower()]
     assert len(cab_flags) == 1
     assert cab_flags[0]["source"] == "https://example.org/vde-ar-n-4100-guide"
+
+
+def test_fallback_rows_deque_caps_at_5000(monkeypatch: pytest.MonkeyPatch) -> None:
+    from collections import deque
+
+    bounded: deque[dict[str, Any]] = deque(maxlen=store_mod.MAX_FALLBACK_ROWS)
+    monkeypatch.setattr(store_mod, "_FALLBACK_ROWS", bounded)
+    monkeypatch.setattr(store_mod, "_UNREACHABLE_UNTIL", float("inf"))
+
+    assert store_mod.MAX_FALLBACK_ROWS == 5000
+    assert isinstance(store_mod._FALLBACK_ROWS, deque)
+    assert store_mod._FALLBACK_ROWS.maxlen == 5000
+
+    # Each sample visit produces 2 rows; 2600 visits = 5200 rows (> 5000 cap).
+    for idx in range(2600):
+        res = store_mod.record_visit(_sample_visit_result(f"v-cap-{idx}"))
+        assert res == {"backend": "fallback", "rows": 2}
+
+    assert len(bounded) == 5000
+    # Oldest visits were evicted; newest visit remains.
+    assert bounded[0]["visit_id"] == "v-cap-100"
+    assert bounded[-1]["visit_id"] == "v-cap-2599"

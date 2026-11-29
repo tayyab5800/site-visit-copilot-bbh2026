@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
-from starlette.datastructures import UploadFile
+from starlette.datastructures import FormData, UploadFile
 
 from server.pipeline.photos import triage_photos
 from server.pipeline.resolve import resolve_visit
@@ -42,11 +42,13 @@ IMAGES_DIR = REONIC_DIR / "images"
 FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
-# Upload, concurrency, and memory caps (T24 hardening).
+# Upload, concurrency, and memory caps (T24/T26 hardening).
 MAX_PHOTO_BYTES = 15 * 1024 * 1024
 MAX_PHOTOS_PER_VISIT = 30
 MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
+MAX_MULTIPART_BYTES = 200 * 1024 * 1024
+MAX_MULTIPART_FIELDS = 20
 MAX_CONCURRENT_RUNS = 2
 MAX_VISITS_IN_MEMORY = 50
 _READ_CHUNK_BYTES = 64 * 1024
@@ -72,6 +74,7 @@ async def _unhandled_exception_handler(_request: Request, exc: Exception) -> JSO
 VISITS: dict[str, dict[str, Any]] = {}
 VISITS_LOCK = threading.Lock()
 _ACTIVE_PIPELINE_RUNS = 0
+_SAMPLE_RECORDED = False
 _PIPELINE_EXECUTOR = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_RUNS, thread_name_prefix="visit-pipeline")
 
 
@@ -88,7 +91,10 @@ class AskHomeownerRequest(BaseModel):
 def _load_json(path: Path, hint: str) -> dict[str, Any]:
     if not path.is_file():
         logger.error("missing %s; %s", path.name, hint)
-        raise HTTPException(status_code=404, detail=f"Missing {path.name}; {hint}")
+        raise HTTPException(
+            status_code=404,
+            detail="Demo data is missing on this server; see the README.",
+        )
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -187,6 +193,44 @@ async def _read_upload_bounded(upload: UploadFile, max_bytes: int, label: str) -
             )
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+def _check_multipart_content_length(request: Request) -> None:
+    """Reject missing (411), invalid (400), or >200 MB (413) multipart uploads before parsing body."""
+    raw_cl = request.headers.get("content-length")
+    if raw_cl is None or not raw_cl.strip():
+        logger.warning("rejected multipart upload without Content-Length on %s", request.url.path)
+        raise HTTPException(
+            status_code=411,
+            detail="Content-Length header is required for multipart uploads.",
+        )
+    try:
+        content_length = int(raw_cl.strip())
+    except ValueError as exc:
+        logger.warning("rejected multipart upload with invalid Content-Length on %s", request.url.path)
+        raise HTTPException(status_code=400, detail="Invalid Content-Length header.") from exc
+    if content_length < 0:
+        raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
+    if content_length > MAX_MULTIPART_BYTES:
+        logger.warning(
+            "rejected oversized multipart upload (%d bytes > %d) on %s",
+            content_length,
+            MAX_MULTIPART_BYTES,
+            request.url.path,
+        )
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload exceeds the {_format_size_limit(MAX_MULTIPART_BYTES)} size limit.",
+        )
+
+
+async def _parse_multipart_form(request: Request) -> FormData:
+    """Enforce Content-Length cap before Starlette spools multipart files and cap file/field counts."""
+    _check_multipart_content_length(request)
+    return await request.form(
+        max_files=MAX_PHOTOS_PER_VISIT + 2,
+        max_fields=MAX_MULTIPART_FIELDS,
+    )
 
 
 async def _read_body_bounded(request: Request, max_bytes: int, label: str) -> bytes:
@@ -530,7 +574,7 @@ def get_most_missed_items(limit: int = 10) -> dict[str, Any]:
 
 @app.post("/voice/transcribe")
 async def transcribe_voice_note(request: Request) -> dict[str, Any]:
-    form = await request.form()
+    form = await _parse_multipart_form(request)
     upload = next(
         (form.get(k) for k in ("audio", "voice", "file") if isinstance(form.get(k), UploadFile)),
         None,
@@ -576,7 +620,7 @@ async def create_visit(request: Request) -> Any:
     content_type = request.headers.get("content-type", "").lower()
 
     if "multipart/form-data" in content_type:
-        form = await request.form()
+        form = await _parse_multipart_form(request)
         template = await _parse_json_form_field(form.get("checklist"), "checklist")
         if template is None:
             template = _load_json(CHECKLIST_PATH, "place Reonic's data pack in data/reonic/.")
@@ -822,6 +866,8 @@ def get_sample_visit() -> dict[str, Any]:
         visit_id=visit_id,
     )
 
+    global _SAMPLE_RECORDED
+    should_record = False
     with VISITS_LOCK:
         _store_visit_locked(
             visit_id,
@@ -839,7 +885,14 @@ def get_sample_visit() -> dict[str, Any]:
                 "upload_dir": None,
             },
         )
-    record_visit(result)
+        if not _SAMPLE_RECORDED:
+            _SAMPLE_RECORDED = True
+            should_record = True
+    if should_record:
+        try:
+            record_visit(result)
+        except Exception:
+            logger.exception("analytics record_visit failed for sample visit=%s", visit_id)
     logger.info("served sample visit %s (photos=%d, flags=%d)", visit_id, len(photo_results), len(result["flags"]))
     return result
 
@@ -896,6 +949,7 @@ def patch_visit_item(visit_id: str, item_id: str, body: ItemPatchRequest) -> dic
 
 @app.post("/visits/{visit_id}/photos")
 async def add_visit_photos(visit_id: str, request: Request) -> dict[str, Any]:
+    _check_multipart_content_length(request)
     with VISITS_LOCK:
         record = VISITS.get(visit_id)
         if record is None:
@@ -908,7 +962,7 @@ async def add_visit_photos(visit_id: str, request: Request) -> dict[str, Any]:
         upload_dir = record["upload_dir"] or (UPLOADS_DIR / visit_id)
         existing_photo_count = len(record["photo_paths"])
 
-    form = await request.form()
+    form = await _parse_multipart_form(request)
     uploads = [
         item
         for key in ("photos", "photo")

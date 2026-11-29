@@ -8,6 +8,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,12 +19,13 @@ logger = logging.getLogger("server.store")
 FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
 DEFAULT_CLICKHOUSE_URL = "http://127.0.0.1:8123"
 TABLE_NAME = "visit_item_results"
+MAX_FALLBACK_ROWS = 5000
 
 _SCHEMA_READY = False
 _UNREACHABLE_UNTIL = 0.0
 _STORE_LOCK = threading.Lock()
-# In-process fallback mirror used only if ClickHouse is unreachable during offline runs/tests.
-_FALLBACK_ROWS: list[dict[str, Any]] = []
+# Bounded in-process fallback mirror used only if ClickHouse is unreachable during offline runs/tests.
+_FALLBACK_ROWS: deque[dict[str, Any]] = deque(maxlen=MAX_FALLBACK_ROWS)
 
 
 @dataclass(frozen=True)
