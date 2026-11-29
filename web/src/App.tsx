@@ -570,89 +570,146 @@ export function App() {
       : "Site photo";
 
   return (
-    <div className="app-frame">
+    <div className="app-frame rx-app">
       <a href="#main-content" className="skip-link visually-hidden">
         Skip to content
       </a>
 
-      {/* Compact Reonic project top bar */}
-      <header className="app-header">
-        <div className="app-header-inner">
-          <div className="brand-lockup">
-            <span className="brand-dot" aria-hidden="true" />
-            <div className="breadcrumb-wrap">
-              <h1 className="brand-title">
-                <span>Site Visit Copilot · for Reonic</span>
-                {visit && (
-                  <span className="breadcrumb-sep" aria-hidden="true">
-                    {" "}
-                    /{" "}
+      {/* Left app sidebar, laid out like Reonic's workspace navigation */}
+      <aside className="rx-sidebar" aria-label="Copilot navigation">
+        <div className="rx-account">
+          <span className="rx-avatar" aria-hidden="true">
+            SV
+          </span>
+          <div className="rx-account-text">
+            <strong>Site Visit Copilot</strong>
+            <span>for Reonic</span>
+          </div>
+        </div>
+        <nav className="rx-nav" aria-label="Site visits">
+          <p className="rx-nav-heading">Site visits</p>
+          <button
+            type="button"
+            className={
+              visit?.visitId === "sample" ? "rx-nav-item is-active" : "rx-nav-item"
+            }
+            onClick={() => {
+              void loadSample();
+            }}
+          >
+            Sample visit
+          </button>
+          {visit && visit.visitId !== "sample" && (
+            <span className="rx-nav-item is-active">Latest upload</span>
+          )}
+          <button
+            type="button"
+            className="rx-nav-item"
+            aria-expanded={intakeOpen}
+            aria-controls="intake-drawer"
+            onClick={() => setIntakeOpen(true)}
+          >
+            + New visit
+          </button>
+          <p className="rx-nav-heading">Copilot</p>
+          <button
+            type="button"
+            className="rx-nav-item"
+            disabled={!visit}
+            onClick={() => setSyncOpen(true)}
+          >
+            Sync to Reonic
+          </button>
+        </nav>
+        <div className="rx-sidebar-foot">
+          <span className={usingFallback ? "rx-conn rx-conn-off" : "rx-conn"}>
+            {usingFallback ? "Offline preview" : "Copilot API connected"}
+          </span>
+        </div>
+      </aside>
+
+      <div className="rx-workspace">
+        {/* Breadcrumb bar like Reonic's project header */}
+        <header className="app-header rx-topbar">
+          <div className="rx-topbar-row">
+            <nav className="rx-breadcrumb" aria-label="Breadcrumb">
+              <h1 className="rx-crumb">Site Visit Copilot · for Reonic</h1>
+              {visit && (
+                <>
+                  <span className="rx-crumb-sep" aria-hidden="true">
+                    /
                   </span>
-                )}
-                {visit && (
-                  <span className="breadcrumb-visit">{visit.visitId}</span>
-                )}
-              </h1>
+                  <span className="rx-crumb-current">
+                    {visit.visitId === "sample"
+                      ? "Sample visit"
+                      : `Visit ${visit.visitId.slice(0, 8)}`}
+                  </span>
+                </>
+              )}
+            </nav>
+            <div className="rx-topbar-actions">
+              {visit && (
+                <span className="rx-status-pill">
+                  {usingFallback
+                    ? "Offline preview"
+                    : workflowTabs.some((t) => t.status === "blocked")
+                      ? "Review needed"
+                      : "Ready to sync"}
+                </span>
+              )}
+              <span className="rx-user">
+                <span className="rx-user-avatar" aria-hidden="true">
+                  IN
+                </span>
+                Installer
+              </span>
+              <button
+                type="button"
+                className="rx-text-btn"
+                aria-expanded={intakeOpen}
+                aria-controls="intake-drawer"
+                onClick={() => setIntakeOpen(true)}
+              >
+                New visit
+              </button>
+              <button
+                type="button"
+                className="rx-text-btn"
+                onClick={() => {
+                  void loadSample();
+                }}
+              >
+                Reload sample
+              </button>
+              <button
+                type="button"
+                className="rx-text-btn"
+                disabled={!visit}
+                onClick={() => setSyncOpen(true)}
+              >
+                Sync to Reonic
+              </button>
+              <button
+                type="button"
+                className="rx-text-btn"
+                onClick={() => {
+                  void handleSignOut();
+                }}
+              >
+                Sign out
+              </button>
             </div>
           </div>
 
-          <div className="header-actions">
-            <span
-              className={
-                usingFallback
-                  ? "pill pill-warn status-dot-pill"
-                  : "pill pill-ok status-dot-pill"
-              }
-            >
-              {usingFallback ? "Offline preview" : "Live API"}
-            </span>
-            <button
-              type="button"
-              className="btn-dark-pill"
-              aria-expanded={intakeOpen}
-              aria-controls="intake-drawer"
-              onClick={() => setIntakeOpen(true)}
-            >
-              + New visit
-            </button>
-            <button
-              type="button"
-              className="btn-primary-soft"
-              disabled={!visit}
-              onClick={() => setSyncOpen(true)}
-            >
-              Sync to Reonic
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                void loadSample();
-              }}
-            >
-              Reload sample
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                void handleSignOut();
-              }}
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
-
-        {/* Single numbered Reonic workflow tab bar */}
-        {workflowTabs.length > 0 && (
-          <WorkflowTabs
-            tabs={workflowTabs}
-            activeTab={activeTab}
-            onSelectTab={setActiveTab}
-          />
-        )}
-      </header>
+          {/* Single numbered workflow tab bar */}
+          {workflowTabs.length > 0 && (
+            <WorkflowTabs
+              tabs={workflowTabs}
+              activeTab={activeTab}
+              onSelectTab={setActiveTab}
+            />
+          )}
+        </header>
 
       <div className="app-shell">
         <main id="main-content" className="app-main" tabIndex={-1}>
@@ -728,6 +785,8 @@ export function App() {
                     row={index.handoffByTeam.get("planning")}
                     onJumpToItem={handleJumpToItem}
                     onPreviewPhoto={setPreviewPhoto}
+                    onPrevious={() => setActiveTab("site-doc")}
+                    onNext={() => setActiveTab("offer")}
                   />
                 )}
 
@@ -739,6 +798,8 @@ export function App() {
                     row={index.handoffByTeam.get("offer")}
                     onJumpToItem={handleJumpToItem}
                     onPreviewPhoto={setPreviewPhoto}
+                    onPrevious={() => setActiveTab("planning")}
+                    onNext={() => setActiveTab("grid")}
                   />
                 )}
 
@@ -785,6 +846,7 @@ export function App() {
             )
           )}
         </main>
+      </div>
       </div>
 
       {/* Intake drawer (unified dropzone) */}

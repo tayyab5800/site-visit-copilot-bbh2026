@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useId, useRef, type KeyboardEvent } from "react";
 import type { HandoffStatus } from "../types";
 
 export type WorkspaceTabId =
@@ -79,8 +79,13 @@ export function WorkflowTabs({ tabs, activeTab, onSelectTab }: Props) {
           {tabs.map((tab, idx) => {
             const isSelected = tab.id === activeTab;
             return (
+              <Fragment key={tab.id}>
+              {(idx === 1 || idx === 3) && (
+                <span className="workflow-chevron" aria-hidden="true">
+                  ›
+                </span>
+              )}
               <button
-                key={tab.id}
                 ref={(el) => {
                   tabRefs.current[tab.id] = el;
                 }}
@@ -100,10 +105,15 @@ export function WorkflowTabs({ tabs, activeTab, onSelectTab }: Props) {
                   {tab.step}
                 </span>
                 <span className="workflow-tab-label">{tab.label}</span>
-                <span className={`handoff-pill handoff-pill-${tab.status}`}>
-                  {tab.badgeText}
+                <span
+                  className={`handoff-pill handoff-pill-${tab.status}`}
+                  title={tab.badgeText}
+                >
+                  <span className="visually-hidden">{tab.badgeText}</span>
+                  <span aria-hidden="true">{tab.count}</span>
                 </span>
               </button>
+              </Fragment>
             );
           })}
         </div>

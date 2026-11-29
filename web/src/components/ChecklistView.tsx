@@ -40,6 +40,15 @@ type Props = {
   onPreviewPhoto: (photo: PhotoInfo) => void;
 };
 
+/* Checklist descriptions can carry markdown and HTML marks; show them as plain text. */
+function plainText(text: string): string {
+  return text
+    .replace(/<[^>]*>/g, "")
+    .replace(/[*_`#]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 type SegmentFilter = "all" | "attention";
 
 function FreetextEditor({
@@ -268,7 +277,7 @@ export function ChecklistView({
       return (
         <div className="item-description-box">
           <strong>{item.title}</strong>
-          {item.description && <p>{item.description}</p>}
+          {item.description && <p>{plainText(item.description)}</p>}
         </div>
       );
     }
@@ -338,7 +347,7 @@ export function ChecklistView({
         </div>
 
         {"description" in item && item.description && (
-          <p className="item-desc-inline">{item.description}</p>
+          <p className="item-desc-inline">{plainText(item.description)}</p>
         )}
 
         {item.type === "Radio" && (
