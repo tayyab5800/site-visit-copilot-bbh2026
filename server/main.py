@@ -16,6 +16,13 @@ from starlette.datastructures import UploadFile
 from server.pipeline.photos import triage_photos
 from server.pipeline.resolve import resolve_visit
 from server.pipeline.transcript import extract_transcript_facts
+from server.pipeline.voice import (
+    DEFAULT_LANGUAGE,
+    GradiumConfigError,
+    GradiumVoiceError,
+    transcribe_audio_bytes_async,
+    transcribe_audio_file,
+)
 from server.sms import VonageConfigError, VonageSendError, draft_homeowner_sms, send_vonage_sms
 from server.store import query_most_missed_items, record_visit
 
@@ -216,6 +223,32 @@ def _build_override_result(item: dict[str, Any], value: Any, note: str | None) -
     }
 
 
+def _merge_transcripts(
+    base_transcript: dict[str, Any] | list[dict[str, Any]] | None,
+    voice_transcript: dict[str, Any],
+) -> dict[str, Any]:
+    if base_transcript is None:
+        return voice_transcript
+    base_segments = (
+        list(base_transcript.get("segments", []))
+        if isinstance(base_transcript, dict)
+        else list(base_transcript)
+    )
+    offset = float(base_segments[-1].get("timeSeconds", 0.0)) + 1.0 if base_segments else 0.0
+    voice_segments = [
+        {
+            **seg,
+            "timeSeconds": round(offset + float(seg.get("timeSeconds", 0.0)), 2),
+        }
+        for seg in voice_transcript.get("segments", [])
+    ]
+    merged: dict[str, Any] = (
+        dict(base_transcript) if isinstance(base_transcript, dict) else {"meetingName": "Site visit"}
+    )
+    merged["segments"] = base_segments + voice_segments
+    return merged
+
+
 def _execute_visit_pipeline(visit_id: str) -> None:
     with VISITS_LOCK:
         record = VISITS.get(visit_id)
@@ -224,9 +257,26 @@ def _execute_visit_pipeline(visit_id: str) -> None:
         template = copy.deepcopy(record["template"])
         photo_paths = list(record["photo_paths"])
         transcript = copy.deepcopy(record["transcript"])
+        audio_path = record.get("audio_path")
+        audio_language = str(record.get("audio_language") or DEFAULT_LANGUAGE)
+        upload_dir = record.get("upload_dir")
 
     try:
-        logger.info("pipeline start visit=%s photos=%d transcript=%s", visit_id, len(photo_paths), bool(transcript))
+        logger.info(
+            "pipeline start visit=%s photos=%d transcript=%s audio=%s",
+            visit_id,
+            len(photo_paths),
+            bool(transcript),
+            bool(audio_path),
+        )
+        if audio_path is not None:
+            voice_transcript = transcribe_audio_file(audio_path, language=audio_language, use_cache=True)
+            transcript = _merge_transcripts(transcript, voice_transcript)
+            if upload_dir is not None:
+                (upload_dir / "transcript.json").write_text(
+                    json.dumps(transcript, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
         photo_results = triage_photos(photo_paths, template, use_cache=True) if photo_paths else []
         transcript_facts = (
             extract_transcript_facts(transcript, template, use_cache=True) if transcript else []
@@ -235,6 +285,7 @@ def _execute_visit_pipeline(visit_id: str) -> None:
             current = VISITS.get(visit_id)
             if current is None:
                 return
+            current["transcript"] = transcript
             overrides = copy.deepcopy(current["overrides"])
             result = resolve_visit(
                 template,
@@ -290,6 +341,39 @@ def get_most_missed_items(limit: int = 10) -> dict[str, Any]:
     return query_most_missed_items(limit=limit)
 
 
+@app.post("/voice/transcribe")
+async def transcribe_voice_note(request: Request) -> dict[str, Any]:
+    form = await request.form()
+    upload = next(
+        (form.get(k) for k in ("audio", "voice", "file") if isinstance(form.get(k), UploadFile)),
+        None,
+    )
+    if upload is None:
+        raise HTTPException(
+            status_code=400,
+            detail="No audio file uploaded; send multipart field 'audio', 'voice', or 'file'.",
+        )
+
+    content = await upload.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded audio file was empty.")
+
+    lang_field = form.get("language")
+    language = lang_field.strip() if isinstance(lang_field, str) and lang_field.strip() else DEFAULT_LANGUAGE
+
+    try:
+        return await transcribe_audio_bytes_async(
+            content,
+            filename=upload.filename,
+            language=language,
+            use_cache=True,
+        )
+    except (ValueError, GradiumConfigError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GradiumVoiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @app.post("/visits")
 async def create_visit(request: Request) -> Any:
     content_type = request.headers.get("content-type", "").lower()
@@ -316,6 +400,24 @@ async def create_visit(request: Request) -> Any:
                 encoding="utf-8",
             )
 
+        audio_upload = next(
+            (form.get(k) for k in ("audio", "voice") if isinstance(form.get(k), UploadFile)),
+            None,
+        )
+        audio_path: Path | None = None
+        if audio_upload is not None:
+            audio_content = await audio_upload.read()
+            if audio_content:
+                audio_path = _save_upload_bytes(
+                    upload_dir,
+                    audio_upload.filename or "voice_note.wav",
+                    audio_content,
+                )
+        lang_field = form.get("language")
+        audio_language = (
+            lang_field.strip() if isinstance(lang_field, str) and lang_field.strip() else DEFAULT_LANGUAGE
+        )
+
         photo_uploads = [
             item
             for key in ("photos", "photo")
@@ -336,6 +438,8 @@ async def create_visit(request: Request) -> Any:
                 "template": template,
                 "photo_paths": photo_paths,
                 "transcript": transcript,
+                "audio_path": audio_path,
+                "audio_language": audio_language,
                 "photo_results": [],
                 "transcript_facts": [],
                 "overrides": {},
@@ -346,7 +450,13 @@ async def create_visit(request: Request) -> Any:
 
         thread = threading.Thread(target=_execute_visit_pipeline, args=(visit_id,), daemon=True)
         thread.start()
-        logger.info("queued visit %s (photos=%d, transcript=%s)", visit_id, len(photo_paths), bool(transcript))
+        logger.info(
+            "queued visit %s (photos=%d, transcript=%s, audio=%s)",
+            visit_id,
+            len(photo_paths),
+            bool(transcript),
+            bool(audio_path),
+        )
         return JSONResponse(status_code=202, content={"visitId": visit_id, "status": "running"})
 
     # JSON or empty body (preserves T6 empty-visit contract and supports JSON transcript runs)

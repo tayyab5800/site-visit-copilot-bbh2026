@@ -17,6 +17,7 @@ export function UploadForm({
 }: Props) {
   const [photoFiles, setPhotoFiles] = useState<File[]>([]);
   const [transcriptFile, setTranscriptFile] = useState<File | null>(null);
+  const [audioFile, setAudioFile] = useState<File | null>(null);
   const [checklistFile, setChecklistFile] = useState<File | null>(null);
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
 
@@ -24,15 +25,16 @@ export function UploadForm({
   const headingId = useId();
   const photosId = useId();
   const transcriptId = useId();
+  const audioId = useId();
   const checklistId = useId();
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (analyzing) return;
 
-    if (photoFiles.length === 0 && !transcriptFile) {
+    if (photoFiles.length === 0 && !transcriptFile && !audioFile) {
       setValidationMsg(
-        "Select at least one site photo or a transcript JSON file before analyzing."
+        "Select at least one site photo, a transcript JSON, or a voice note audio file before analyzing."
       );
       photosInputRef.current?.focus();
       return;
@@ -45,6 +47,9 @@ export function UploadForm({
     }
     if (transcriptFile) {
       formData.append("transcript", transcriptFile);
+    }
+    if (audioFile) {
+      formData.append("audio", audioFile);
     }
     if (checklistFile) {
       formData.append("checklist", checklistFile);
@@ -110,6 +115,28 @@ export function UploadForm({
           />
           <span className="field-hint">
             {transcriptFile ? transcriptFile.name : "Transcript JSON ({ segments: [...] })"}
+          </span>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor={audioId}>
+            Voice note (audio)
+          </label>
+          <input
+            id={audioId}
+            name="audio"
+            type="file"
+            accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm"
+            disabled={analyzing}
+            onChange={(e) => {
+              setAudioFile(e.target.files?.[0] ?? null);
+              setValidationMsg(null);
+            }}
+          />
+          <span className="field-hint">
+            {audioFile
+              ? audioFile.name
+              : "WAV / MP3 / M4A / WebM via Gradium STT"}
           </span>
         </div>
 
