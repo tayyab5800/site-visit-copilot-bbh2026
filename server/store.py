@@ -21,7 +21,8 @@ logger = logging.getLogger("server.store")
 FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
 DEFAULT_CLICKHOUSE_URL = "http://127.0.0.1:8123"
 # Analytics only ever go to a local ClickHouse or a ClickHouse Cloud service, never to another host.
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# "clickhouse" is the service name inside docker-compose.yml.
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "clickhouse"})
 # Only visits on the server's own checklist feed the shared analytics; uploaded checklists never do.
 TRUSTED_CHECKLIST_PATH = REPO_ROOT / "data" / "reonic" / "checklist.example.en.json"
 _TRUSTED_FINGERPRINT: str | None = None

@@ -145,6 +145,22 @@ lasts 12 hours or until the API restarts. To see the generated password:
 cat data/.secrets/login_password
 ```
 
+### Run with Docker (one command)
+
+Requirements: Docker with Compose. After `cp .env.example .env` and filling in the keys, set a
+`CLICKHOUSE_PASSWORD` of your choice in `.env` (Compose starts its own ClickHouse with it), then:
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:8080 in Chrome and sign in as above. Compose starts three containers: `api` (FastAPI,
+non-root, with ffmpeg for voice notes), `web` (the built app on nginx, which forwards `/api` to the API) and
+`clickhouse`. Your `data/` folder is mounted into the API at run time, so Reonic's data pack, the caches and the
+generated password are shared with a local run and never built into an image. Stop with `docker compose down`.
+Run either Docker or the local API at one time, not both: each clears old upload folders in `data/` when it
+starts.
+
 **Data.** Reonic's data pack (example checklist, transcripts, photos, demo visit) is not part of this
 repository. Put it in `data/reonic/` to get the sample visit. Without it, start a new visit and upload your
 own photos, a transcript JSON and a checklist JSON (under "Advanced").

@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+data/
+docs/
+AGENTS.md
+CLAUDE.md
+.claude/
+.agents/
+**/__pycache__/
+**/.pytest_cache/
+server/.venv/
+web/node_modules/
+web/dist/
+aikido*.png

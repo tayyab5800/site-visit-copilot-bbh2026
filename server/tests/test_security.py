@@ -208,6 +208,7 @@ def test_confined_path_blocks_escapes_and_symlinks(tmp_path: Path) -> None:
 
 def test_clickhouse_only_reaches_local_or_cloud_hosts() -> None:
     assert _clickhouse_endpoint("http://127.0.0.1:8123") == ("http", "127.0.0.1", 8123)
+    assert _clickhouse_endpoint("http://clickhouse:8123") == ("http", "clickhouse", 8123)
     assert _clickhouse_endpoint("https://abc.eu-central-1.aws.clickhouse.cloud:8443")[2] == 8443
     for bad in ("http://169.254.169.254/latest", "file:///etc/passwd", "http://abc.clickhouse.cloud:8123"):
         with pytest.raises(OSError):
