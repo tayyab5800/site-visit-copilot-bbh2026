@@ -214,6 +214,36 @@ def confined_path(base: Path, candidate: str | Path) -> Path:
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 
 
+def read_file_under(base: Path, relative: str | Path, max_bytes: int = 16 * 1024 * 1024) -> bytes | None:
+    """Read base/relative through directory handles (no symlinks anywhere); None when it doesn't exist."""
+    target = confined_path(base, relative)
+    parts = target.relative_to(base.resolve()).parts
+    if not parts:
+        raise ValueError("a file name is required")
+    try:
+        dir_fd = os.open(base.resolve(), _DIR_FLAGS)
+    except FileNotFoundError:
+        return None
+    try:
+        for part in parts[:-1]:
+            next_fd = os.open(part, _DIR_FLAGS, dir_fd=dir_fd)
+            os.close(dir_fd)
+            dir_fd = next_fd
+        fd = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
+    except FileNotFoundError:
+        os.close(dir_fd)
+        return None
+    except BaseException:
+        os.close(dir_fd)
+        raise
+    os.close(dir_fd)
+    with os.fdopen(fd, "rb") as fh:
+        data = fh.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"{parts[-1]} is larger than {max_bytes} bytes")
+    return data
+
+
 def write_file_under(base: Path, relative: str | Path, data: bytes) -> Path:
     """Write base/relative through directory handles, so no path component can be swapped for a symlink.
 

@@ -12,7 +12,7 @@ from typing import Any, Literal
 from google import genai
 from pydantic import BaseModel, Field
 
-from server.security import cache_mac_key
+from server.security import cache_mac_key, read_file_under, write_file_under
 from server.pipeline.photos import (
     DEFAULT_MODEL,
     FALLBACK_MODEL,
@@ -165,24 +165,23 @@ def _facts_mac(cache_key: str, facts: list[Any]) -> str:
     return hmac.new(cache_mac_key(), blob.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def _read_signed_facts(path: Path, cache_key: str) -> list[Any] | None:
+def _verify_signed_facts(raw: bytes, cache_key: str) -> list[Any] | None:
     """Cached facts only if this server signed them for exactly this cache key."""
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(doc, dict) or doc.get("v") != 1 or not isinstance(doc.get("facts"), list):
         return None
     if not hmac.compare_digest(str(doc.get("mac", "")), _facts_mac(cache_key, doc["facts"])):
-        logger.warning("ignoring transcript cache file with a bad signature: %s", path.name)
+        logger.warning("ignoring a transcript cache file with a bad signature")
         return None
     return doc["facts"]
 
 
-def _write_signed_facts(path: Path, cache_key: str, facts: list[Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+def _signed_facts_doc(cache_key: str, facts: list[Any]) -> bytes:
     doc = {"v": 1, "mac": _facts_mac(cache_key, facts), "facts": facts}
-    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def _rebuild_cached_facts(
@@ -396,9 +395,9 @@ def _call_gemini_transcript(
     ) from last_err
 
 
-def _cache_file_path(cache_dir: Path, key: str, model: str) -> Path:
+def _cache_file_name(key: str, model: str) -> str:
     safe_model = model.replace("/", "_").replace(":", "_")
-    return cache_dir / f"{key}_{safe_model}_{PROMPT_VERSION}.json"
+    return f"{key}_{safe_model}_{PROMPT_VERSION}.json"
 
 
 def extract_transcript_facts(
@@ -420,9 +419,10 @@ def extract_transcript_facts(
     q_by_code = {q.code: q for q in questions}
 
     cache_key = _facts_cache_key(segments, meeting_name, checklist)
-    cache_path = _cache_file_path(cache_dir, cache_key, model) if (use_cache and cache_dir is not None) else None
-    if cache_path is not None and cache_path.is_file():
-        cached = _read_signed_facts(cache_path, cache_key)
+    cache_name = _cache_file_name(cache_key, model)
+    if use_cache and cache_dir is not None:
+        raw = read_file_under(cache_dir, cache_name)
+        cached = _verify_signed_facts(raw, cache_key) if raw is not None else None
         if cached is not None:
             return _rebuild_cached_facts(cached, segments, questions)
 
@@ -487,8 +487,9 @@ def extract_transcript_facts(
             entry["note"] = note
         grounded_facts.append(entry)
 
-    if cache_path is not None:
-        _write_signed_facts(cache_path, cache_key, grounded_facts)
+    if use_cache and cache_dir is not None:
+        cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_file_under(cache_dir, cache_name, _signed_facts_doc(cache_key, grounded_facts))
 
     return grounded_facts
 

@@ -7,7 +7,7 @@ from server import main as server_main
 from server import security
 from server.main import app
 from server.pipeline.concepts import _sanitize_cached_map
-from server.pipeline.transcript import _read_signed_facts, _rebuild_cached_facts, _write_signed_facts
+from server.pipeline.transcript import _rebuild_cached_facts, _signed_facts_doc, _verify_signed_facts
 from server.store import _clickhouse_endpoint
 
 TOKEN = "t" * 40
@@ -237,14 +237,24 @@ def test_cached_facts_are_rebuilt_from_transcript_and_checklist() -> None:
 def test_tampered_transcript_cache_file_is_ignored(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(security, "CACHE_KEY_FILE", tmp_path / "cache_key")
     monkeypatch.setattr(security, "_SECRETS", {})
-    path = tmp_path / "facts.json"
     facts = [{"item_id": None, "fact": "x", "evidence": []}]
-    _write_signed_facts(path, "k" * 64, facts)
-    assert _read_signed_facts(path, "k" * 64) == facts
-    assert _read_signed_facts(path, "j" * 64) is None
-    doc = path.read_text(encoding="utf-8").replace('"x"', '"poisoned"')
-    path.write_text(doc, encoding="utf-8")
-    assert _read_signed_facts(path, "k" * 64) is None
+    raw = _signed_facts_doc("k" * 64, facts)
+    assert _verify_signed_facts(raw, "k" * 64) == facts
+    assert _verify_signed_facts(raw, "j" * 64) is None
+    assert _verify_signed_facts(raw.replace(b'"x"', b'"poisoned"'), "k" * 64) is None
+    assert _verify_signed_facts(b"[]", "k" * 64) is None
+
+
+def test_read_file_under_refuses_symlinks_and_reports_missing(tmp_path: Path) -> None:
+    base = tmp_path / "cache"
+    base.mkdir()
+    (base / "a.json").write_bytes(b"{}")
+    assert security.read_file_under(base, "a.json") == b"{}"
+    assert security.read_file_under(base, "missing.json") is None
+    (tmp_path / "secret.txt").write_text("s", encoding="utf-8")
+    (base / "link.json").symlink_to(tmp_path / "secret.txt")
+    with pytest.raises((ValueError, OSError)):
+        security.read_file_under(base, "link.json")
 
 
 def test_write_file_under_refuses_symlinked_folders(tmp_path: Path) -> None:
