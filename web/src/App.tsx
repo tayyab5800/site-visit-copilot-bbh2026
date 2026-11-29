@@ -46,6 +46,7 @@ export function App() {
     null
   );
   const [lastSms, setLastSms] = useState<SmsSentResult | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
 
   const pollAbortRef = useRef<AbortController | null>(null);
 
@@ -341,72 +342,130 @@ export function App() {
     setSmsError(null);
   }, []);
 
+  const showUploadPanel = uploadOpen || analyzing || Boolean(uploadError);
+
   return (
-    <div className="app-shell">
+    <div className="app-frame">
       <header className="app-header">
-        <div>
-          <h1>Site Visit Copilot</h1>
-          <p className="subtitle">
-            Automated site-visit checklist, grounded evidence, and risk flags
-          </p>
-        </div>
-        <div className="header-actions">
-          <span className={usingFallback ? "pill pill-warn" : "pill pill-ok"}>
-            {usingFallback ? "Offline mock" : `Live API (${API_BASE})`}
-          </span>
-          <button type="button" className="btn-secondary" onClick={loadSample}>
-            Reload sample
-          </button>
+        <div className="app-header-inner">
+          <div className="brand-lockup">
+            <span className="brand-dot" aria-hidden="true" />
+            <div>
+              <h1 className="brand-title">Site Visit Copilot · for Reonic</h1>
+              <p className="subtitle">
+                Site-visit checklist, grounded evidence, team readiness, and risk
+                flags
+              </p>
+            </div>
+          </div>
+          <div className="header-actions">
+            <span
+              className={
+                usingFallback
+                  ? "pill pill-warn status-dot-pill"
+                  : "pill pill-ok status-dot-pill"
+              }
+            >
+              {usingFallback ? "Offline preview" : "Live API"}
+            </span>
+            <button
+              type="button"
+              className={showUploadPanel ? "btn-secondary is-active" : "btn-dark-pill"}
+              aria-expanded={showUploadPanel}
+              aria-controls="new-visit-panel"
+              onClick={() => setUploadOpen((open) => !open)}
+            >
+              {showUploadPanel ? "Hide upload" : "+ New visit"}
+            </button>
+            <button type="button" className="btn-secondary" onClick={loadSample}>
+              Reload sample
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="app-main">
-        <UploadForm
-          onSubmitVisit={handleSubmitVisit}
-          analyzing={analyzing}
-          elapsedSeconds={elapsedSeconds}
-          statusMessage={uploadStatus}
-          errorMessage={uploadError}
-        />
+      <div className="app-shell">
+        <main className="app-main">
+          {showUploadPanel && (
+            <div id="new-visit-panel">
+              <UploadForm
+                onSubmitVisit={handleSubmitVisit}
+                analyzing={analyzing}
+                elapsedSeconds={elapsedSeconds}
+                statusMessage={uploadStatus}
+                errorMessage={uploadError}
+              />
+            </div>
+          )}
 
-        {errorMsg && (
-          <div className="banner-warn" role="alert">
-            <span>{errorMsg}</span>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={loadSample}
+          {errorMsg && (
+            <div className="banner-warn" role="alert">
+              <span>{errorMsg}</span>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={loadSample}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          <span className="visually-hidden" role="status" aria-live="polite">
+            {liveNotice ?? ""}
+          </span>
+
+          {loading && !visit ? (
+            <section
+              className="skeleton-stack"
+              aria-label="Loading site visit"
+              aria-busy="true"
             >
-              Retry
-            </button>
-          </div>
-        )}
-
-        <span className="visually-hidden" role="status" aria-live="polite">
-          {liveNotice ?? ""}
-        </span>
-
-        {loading && !visit ? (
-          <section className="card">
-            <p>Loading visit from {API_BASE}/visits/sample…</p>
-          </section>
-        ) : (
-          visit && (
-            <ChecklistView
-              visit={visit}
-              apiBase={API_BASE}
-              disabled={usingFallback}
-              savingItems={savingItems}
-              addingPhoto={addingPhoto}
-              draftingSms={draftingSms}
-              lastSms={lastSms}
-              onPatchItem={handlePatchItem}
-              onAddPhotos={handleAddPhotos}
-              onAskHomeowner={handleAskHomeowner}
-            />
-          )
-        )}
-      </main>
+              <div className="card skeleton-card">
+                <div className="skeleton-line skeleton-w-40" />
+                <div className="skeleton-pills">
+                  <span className="skeleton-pill" />
+                  <span className="skeleton-pill" />
+                  <span className="skeleton-pill" />
+                  <span className="skeleton-pill" />
+                </div>
+              </div>
+              <div className="card skeleton-card">
+                <div className="skeleton-line skeleton-w-30" />
+                <div className="skeleton-tabs">
+                  <span className="skeleton-tab" />
+                  <span className="skeleton-tab" />
+                  <span className="skeleton-tab" />
+                  <span className="skeleton-tab" />
+                  <span className="skeleton-tab" />
+                </div>
+                <div className="skeleton-line skeleton-w-80" />
+                <div className="skeleton-line skeleton-w-60" />
+              </div>
+              <div className="card skeleton-card">
+                <div className="skeleton-line skeleton-w-30" />
+                <div className="skeleton-line skeleton-w-90" />
+                <div className="skeleton-line skeleton-w-70" />
+              </div>
+            </section>
+          ) : (
+            visit && (
+              <ChecklistView
+                visit={visit}
+                apiBase={API_BASE}
+                disabled={usingFallback}
+                savingItems={savingItems}
+                addingPhoto={addingPhoto}
+                draftingSms={draftingSms}
+                lastSms={lastSms}
+                onPatchItem={handlePatchItem}
+                onAddPhotos={handleAddPhotos}
+                onAskHomeowner={handleAskHomeowner}
+              />
+            )
+          )}
+        </main>
+      </div>
 
       <AskHomeownerDialog
         draft={smsDraft}
