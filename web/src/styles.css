@@ -67,7 +67,7 @@ img {
   max-width: 100%;
 }
 
-.visually-hidden {
+.visually-hidden:where(:not(:focus-within, :active)) {
   position: absolute;
   clip-path: inset(50%);
   overflow: hidden;
@@ -79,13 +79,38 @@ img {
   white-space: nowrap;
 }
 
+.skip-link:focus-visible {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--brand-dark);
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
-a:focus-visible {
+a:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--brand-accent);
   outline-offset: 2px;
+}
+
+/* Native modal dialog scroll containment (modern-web-guidance: dialog) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 /* Top bar (Reonic dual-tier white chrome, 1px #e4e4e7 bottom border) */
@@ -104,9 +129,9 @@ a:focus-visible {
 }
 
 .app-header-inner {
-  max-width: 1200px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 0.7rem 1.25rem;
+  padding: 0.65rem 1.25rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -155,7 +180,7 @@ a:focus-visible {
 
 .app-shell {
   width: 100%;
-  max-width: 1200px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 1rem 1.25rem 2.5rem;
 }
@@ -1939,4 +1964,1046 @@ dialog.sms-dialog::backdrop {
 .login-submit:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* ==========================================================================
+   T34: Reonic Workspace Shell, 6-Tab Bar, One-Segment Site Documentation,
+        Unified Intake Drawer, Tabs 2-6, and Demo Sync Dialog
+   ========================================================================== */
+
+.breadcrumb-wrap {
+  min-width: 0;
+}
+
+.breadcrumb-sep {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
+.breadcrumb-visit {
+  color: var(--ink-muted);
+  font-weight: 500;
+  font-size: 0.92rem;
+}
+
+.btn-primary-soft {
+  padding: 0.42rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid #bfdbfe;
+  background: var(--brand-accent-tint);
+  color: #1d4ed8;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ease-reonic), border-color var(--ease-reonic);
+}
+
+.btn-primary-soft:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.btn-primary-soft:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Single Reonic numbered workflow tab bar directly under top header */
+.workflow-bar-wrap {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.workflow-bar-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+.workflow-tablist {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 0.1rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+}
+
+.workflow-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.workflow-tab {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.56rem 0.46rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink-body);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--ease-reonic), background-color var(--ease-reonic);
+}
+
+.workflow-tab .handoff-pill {
+  font-size: 0.7rem;
+  padding: 0.08rem 0.42rem;
+}
+
+.workflow-tab:hover {
+  color: var(--ink-strong);
+  background: var(--surface-sidebar);
+}
+
+.workflow-tab[aria-selected="true"] {
+  color: var(--brand-accent);
+  font-weight: 600;
+}
+
+.workflow-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid var(--brand-accent);
+}
+
+.workflow-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.25rem;
+  min-block-size: 1.25rem;
+  padding: 0 0.25rem;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  color: var(--ink-body);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.workflow-tab[aria-selected="true"] .workflow-step-num {
+  background: var(--brand-accent-tint);
+  color: var(--brand-accent);
+}
+
+.workspace-panel-host {
+  min-width: 0;
+}
+
+/* Tab 1: Reonic Site documentation 2-column workspace */
+.site-doc-workspace {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr);
+  gap: 1.15rem;
+  align-items: start;
+}
+
+.site-doc-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  position: sticky;
+  top: 7.25rem;
+  max-block-size: calc(100dvh - 8.25rem);
+  overflow-y: auto;
+  padding-bottom: 0.5rem;
+}
+
+.rail-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.55rem;
+  box-shadow: var(--shadow-card);
+}
+
+.rail-priority-card {
+  border-color: var(--amber-border);
+  background: #fffdf7;
+}
+
+.rail-block-title {
+  margin: 0.1rem 0.35rem 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  letter-spacing: -0.01em;
+}
+
+.rail-seg-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.rail-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.44rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-body);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ease-reonic), color var(--ease-reonic);
+}
+
+.rail-row:hover {
+  background: var(--surface-muted);
+  color: var(--ink-strong);
+}
+
+.rail-row.is-active {
+  background: var(--brand-accent-tint);
+  color: var(--brand-accent);
+  font-weight: 600;
+}
+
+.rail-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-seg-code {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.7rem;
+  padding: 0.08rem 0.32rem;
+  border-radius: 4px;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.rail-photos-badge {
+  background: #334155;
+}
+
+.rail-decision-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 9999px;
+  background: var(--amber);
+  flex-shrink: 0;
+}
+
+.completion-ring {
+  flex-shrink: 0;
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 9999px;
+  border: 2px solid var(--border-strong);
+  background: transparent;
+}
+
+.completion-ring.ring-complete {
+  border-color: var(--emerald);
+  background: var(--emerald);
+}
+
+.completion-ring.ring-attention {
+  border-color: var(--amber);
+  background: var(--amber-tint);
+}
+
+/* Right detail pane (one segment at a time) */
+.site-doc-detail {
+  min-width: 0;
+  scroll-margin-top: 7.5rem;
+}
+
+.reonic-segment-card {
+  padding: 1.2rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.segment-pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.segment-pane-title-wrap {
+  min-width: 0;
+}
+
+.segment-block-crumb {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  margin-bottom: 0.2rem;
+}
+
+.segment-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.segment-pane-title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  text-wrap: balance;
+}
+
+.segment-pane-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.segment-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.btn-icon {
+  min-inline-size: 1.85rem;
+  min-block-size: 1.8rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink-body);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-icon + .btn-icon {
+  border-left: 1px solid var(--border);
+}
+
+.btn-icon:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--ink-strong);
+}
+
+.btn-icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.seg-filter-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface-sidebar);
+}
+
+.seg-filter-btn {
+  border: 0;
+  background: transparent;
+  padding: 0.28rem 0.6rem;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--ink-body);
+  cursor: pointer;
+}
+
+.seg-filter-btn.active {
+  background: var(--brand-accent-tint);
+  color: var(--brand-accent);
+  font-weight: 600;
+}
+
+.segment-flags-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.item-desc-inline {
+  margin: -0.2rem 0 0.5rem;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.segment-pane-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+.btn-next-segment {
+  padding: 0.52rem 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid #bfdbfe;
+  background: var(--brand-accent-tint);
+  color: #1d4ed8;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ease-reonic), border-color var(--ease-reonic);
+}
+
+.btn-next-segment:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.segment-footer-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+/* Needs your decision triage groups */
+.decision-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.decision-group-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.decision-missing-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.decision-missing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sidebar);
+}
+
+.decision-missing-info {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.decision-missing-title {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--ink-strong);
+  overflow-wrap: break-word;
+}
+
+/* Tabs 2-6: Reonic Existing Technologies, Extras, Grid, Crew, Homeowner */
+.team-tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.reonic-card {
+  padding: 1.25rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.reonic-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.reonic-card-head h2,
+.reonic-card-head h3 {
+  margin: 0.15rem 0 0.25rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.reonic-step-chip {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--brand-accent);
+  background: var(--brand-accent-tint);
+  padding: 0.12rem 0.5rem;
+  border-radius: 4px;
+}
+
+.reonic-card-lead {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+  text-wrap: pretty;
+}
+
+.existing-tech-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.existing-tech-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-sidebar);
+}
+
+.existing-tech-main {
+  flex: 1;
+  min-width: min(100%, 260px);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.existing-tech-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.existing-cat-tag {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.1rem 0.45rem;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  color: var(--ink-strong);
+}
+
+.existing-item-label {
+  font-size: 0.84rem;
+  color: var(--ink-body);
+}
+
+.existing-item-answer {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.existing-tech-action {
+  flex-shrink: 0;
+}
+
+/* Tab 3: Offer & Extras */
+.extras-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.extra-card {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--amber-border);
+  border-radius: var(--radius-md);
+  background: #fffdf7;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.extra-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.extra-card-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.extra-card-title {
+  font-size: 0.94rem;
+  color: var(--ink-strong);
+}
+
+.copilot-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--brand-accent-tint);
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.extra-card-reason {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-body);
+}
+
+.extra-card-links {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.ready-banner {
+  padding: 0.8rem 0.95rem;
+  border-radius: var(--radius-md);
+  background: var(--emerald-tint);
+  color: var(--emerald-dark);
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.ready-banner p {
+  margin: 0;
+}
+
+.sms-inline-cta {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* Right-hand Intake Drawer (<dialog> modal) */
+.intake-drawer-dialog {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  width: 100dvw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+}
+
+.intake-drawer-dialog::backdrop {
+  background: rgba(17, 24, 39, 0.42);
+}
+
+.intake-drawer-dialog[open] {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.intake-drawer-sheet {
+  width: min(500px, 94dvw);
+  height: 100svh;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-modal);
+  padding: 1.25rem 1.35rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-eyebrow {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--brand-accent);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.drawer-title {
+  margin: 0.2rem 0 0;
+  font-size: 1.08rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  text-wrap: balance;
+}
+
+.drawer-lead {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-body);
+  text-wrap: pretty;
+}
+
+.drawer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.unified-dropzone {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--canvas-subtle);
+  padding: 1.35rem 1rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  transition: border-color var(--ease-reonic), background-color var(--ease-reonic);
+}
+
+.unified-dropzone.is-dragging {
+  border-color: var(--brand-accent);
+  background: var(--brand-accent-tint);
+}
+
+.dropzone-headline {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.dropzone-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.dropzone-btn {
+  margin-top: 0.3rem;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.sorted-files-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-sidebar);
+}
+
+.sorted-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.sorted-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.sorted-group-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.file-chip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 0.2rem 0.45rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.76rem;
+  color: var(--ink-body);
+}
+
+.file-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.file-chip-remove {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.05rem 0.2rem;
+  border-radius: 4px;
+}
+
+.file-chip-remove:hover {
+  background: var(--danger-tint);
+  color: var(--danger-dark);
+}
+
+.advanced-disclosure {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem 0.75rem;
+  background: var(--surface-sidebar);
+}
+
+.advanced-summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ink-body);
+}
+
+.advanced-body {
+  margin-top: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.advanced-body input[type="file"] {
+  max-width: 100%;
+  font-size: 0.8rem;
+}
+
+.drawer-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.notice-ok {
+  background: var(--emerald-tint);
+  border-color: #bbf7d0;
+  color: var(--emerald-dark);
+}
+
+/* Sync to Reonic Confirmation Dialog */
+.sync-dialog {
+  width: min(560px, 92dvw);
+  max-height: 88dvh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 0;
+  box-shadow: var(--shadow-modal);
+  background: var(--surface);
+}
+
+.sync-dialog::backdrop {
+  background: rgba(17, 24, 39, 0.42);
+}
+
+.sync-dialog-inner {
+  padding: 1.2rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.sync-title {
+  margin-top: 0.35rem;
+}
+
+.sync-intro {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ink-body);
+}
+
+.sync-summary-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 115px), 1fr));
+  gap: 0.6rem;
+}
+
+.sync-metric {
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sidebar);
+}
+
+.sync-metric dt {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.sync-metric dd {
+  margin: 0.2rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--ink-strong);
+}
+
+.sync-targets {
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--canvas-subtle);
+}
+
+.sync-subhead {
+  margin: 0 0 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.sync-target-list {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  color: var(--ink-body);
+}
+
+.sync-success-box {
+  padding: 0.95rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid #bbf7d0;
+  background: var(--emerald-tint);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sync-success-title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--emerald-dark);
+}
+
+.sync-success-copy {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-strong);
+}
+
+.sync-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  margin-top: 0.35rem;
+}
+
+.login-card h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: var(--ink-strong);
+}
+
+/* Responsive stacking on tablet/phone (< 900px) */
+@media (max-width: 899px) {
+  .site-doc-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .site-doc-rail {
+    position: static;
+    max-block-size: none;
+    overflow: visible;
+  }
+}
+
+@media (max-width: 639px) {
+  .workflow-bar-inner {
+    padding: 0 0.65rem;
+  }
+
+  .reonic-segment-card,
+  .reonic-card {
+    padding: 0.85rem;
+  }
+
+  .breadcrumb-visit,
+  .breadcrumb-sep {
+    display: none;
+  }
 }

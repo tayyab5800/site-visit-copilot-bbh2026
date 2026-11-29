@@ -2,10 +2,11 @@ import { useState, type FormEvent } from "react";
 
 type LoginCardProps = {
   apiBase: string;
+  notice?: string | null;
   onSignedIn: () => void;
 };
 
-export function LoginCard({ apiBase, onSignedIn }: LoginCardProps) {
+export function LoginCard({ apiBase, notice, onSignedIn }: LoginCardProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,8 +42,13 @@ export function LoginCard({ apiBase, onSignedIn }: LoginCardProps) {
 
   return (
     <form className="login-card" onSubmit={submit}>
-      <h2>Installer sign-in</h2>
+      <h1>Installer sign-in</h1>
       <p>Enter the installer password to open site visits.</p>
+      {notice && (
+        <p className="notice" role="status" aria-live="polite">
+          {notice}
+        </p>
+      )}
       <label className="login-label" htmlFor="login-password">
         Password
       </label>

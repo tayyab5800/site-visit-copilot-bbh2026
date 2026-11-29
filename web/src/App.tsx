@@ -1,10 +1,43 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AskHomeownerDialog } from "./components/AskHomeownerDialog";
-import { ChecklistView } from "./components/ChecklistView";
-import { UploadForm } from "./components/UploadForm";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ChecklistView,
+  type SiteDocSelection,
+} from "./components/ChecklistView";
+import { IntakeDrawer } from "./components/IntakeDrawer";
 import { LoginCard } from "./components/LoginCard";
+import { SyncDialog } from "./components/SyncDialog";
+import {
+  HomeownerSmsTab,
+  OfferExtrasTab,
+  PlanningExistingTab,
+  SimpleTeamTab,
+} from "./components/TeamWorkspaceTabs";
+import {
+  WorkflowTabs,
+  type WorkflowTabDef,
+  type WorkspaceTabId,
+} from "./components/WorkflowTabs";
 import { FALLBACK_MOCK_VISIT } from "./mock";
-import type { SmsDraft, SmsSentResult, VisitResult } from "./types";
+import type {
+  HandoffStatus,
+  PhotoInfo,
+  SmsDraft,
+  SmsSentResult,
+  VisitResult,
+} from "./types";
+import {
+  buildVisitIndex,
+  extractOfferExtras,
+  formatPhotoShortLabel,
+  photoUrl,
+} from "./utils/visitHelpers";
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, "") ||
@@ -19,7 +52,7 @@ async function readErrorDetail(res: Response): Promise<string> {
       return data.detail;
     }
   } catch {
-    // Ignore JSON parse errors and fall back to status text
+    // Ignore JSON parse errors
   }
   return `HTTP ${res.status}`;
 }
@@ -29,6 +62,18 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [usingFallback, setUsingFallback] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTabId>("site-doc");
+  const [siteDocSelection, setSiteDocSelection] = useState<SiteDocSelection>({
+    mode: "segment",
+    segmentKey: "seg-0-0",
+  });
+  const [highlightedItemId, setHighlightedItemId] = useState<string | null>(
+    null
+  );
+
+  const [intakeOpen, setIntakeOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
 
   const [analyzing, setAnalyzing] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -43,24 +88,27 @@ export function App() {
   const [smsDraft, setSmsDraft] = useState<SmsDraft | null>(null);
   const [sendingSms, setSendingSms] = useState(false);
   const [smsError, setSmsError] = useState<string | null>(null);
-  const [dialogSentSms, setDialogSentSms] = useState<SmsSentResult | null>(
-    null
-  );
-  const [lastSms, setLastSms] = useState<SmsSentResult | null>(null);
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [needsLogin, setNeedsLogin] = useState(false);
+  const [sentSms, setSentSms] = useState<SmsSentResult | null>(null);
 
-  // Any 401 means the session ended: show the sign-in screen instead of an error.
+  const [previewPhoto, setPreviewPhoto] = useState<PhotoInfo | null>(null);
+  const lightboxRef = useRef<HTMLDialogElement | null>(null);
+  const lightboxPressedOutsideRef = useRef(false);
+  const lightboxTitleId = useId();
+
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+
+  const pollAbortRef = useRef<AbortController | null>(null);
+
   const apiFetch = useCallback(async (url: string, init?: RequestInit) => {
     const res = await fetch(url, init);
     if (res.status === 401) {
+      setLoginNotice("Session ended, please sign in again.");
       setNeedsLogin(true);
       throw new Error("please sign in again");
     }
     return res;
   }, []);
-
-  const pollAbortRef = useRef<AbortController | null>(null);
 
   const stopPolling = useCallback(() => {
     if (pollAbortRef.current) {
@@ -84,6 +132,38 @@ export function App() {
     return () => window.clearInterval(id);
   }, [analyzing]);
 
+  // Native modal <dialog> control for photo lightbox
+  useEffect(() => {
+    const dialog = lightboxRef.current;
+    if (!dialog) return;
+    if (previewPhoto) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [previewPhoto]);
+
+  useEffect(() => {
+    const dialog = lightboxRef.current;
+    if (!dialog) return;
+    const handleClose = () => {
+      dialog.returnValue = "";
+      setPreviewPhoto(null);
+    };
+    dialog.addEventListener("close", handleClose);
+    return () => dialog.removeEventListener("close", handleClose);
+  }, []);
+
+  const resetForVisit = useCallback((nextVisit: VisitResult) => {
+    setVisit(nextVisit);
+    setSmsDraft(null);
+    setSentSms(null);
+    setSmsError(null);
+    setActiveTab("site-doc");
+    setSiteDocSelection({ mode: "segment", segmentKey: "seg-0-0" });
+    setHighlightedItemId(null);
+  }, []);
+
   const loadSample = useCallback(async () => {
     stopPolling();
     setAnalyzing(false);
@@ -101,28 +181,39 @@ export function App() {
         throw new Error(await readErrorDetail(res));
       }
       const data = (await res.json()) as VisitResult;
-      setVisit(data);
+      resetForVisit(data);
       setUsingFallback(false);
-      setSmsDraft(null);
-      setDialogSentSms(null);
-      setLastSms(null);
-      setSmsError(null);
-      setLiveNotice("Loaded cached sample visit.");
+      setLiveNotice("Loaded sample site visit.");
     } catch (err) {
       const reason = err instanceof Error ? err.message : "network error";
       setErrorMsg(
-        `Could not reach ${API_BASE}/visits/sample (${reason}). Showing offline fallback mock.`
+        `Could not reach the site visit service (${reason}). Showing offline preview.`
       );
-      setVisit(FALLBACK_MOCK_VISIT);
+      resetForVisit(FALLBACK_MOCK_VISIT);
       setUsingFallback(true);
     } finally {
       setLoading(false);
     }
-  }, [stopPolling]);
+  }, [stopPolling, resetForVisit]);
 
   useEffect(() => {
     void loadSample();
   }, [loadSample]);
+
+  const handleSignOut = useCallback(async () => {
+    stopPolling();
+    try {
+      await fetch(`${API_BASE}/auth/logout`, { method: "POST" });
+    } catch {
+      // Clear local session view even if server is already offline
+    }
+    setVisit(null);
+    setIntakeOpen(false);
+    setSyncOpen(false);
+    setPreviewPhoto(null);
+    setLoginNotice("Signed out.");
+    setNeedsLogin(true);
+  }, [stopPolling]);
 
   const handleSubmitVisit = useCallback(
     async (formData: FormData) => {
@@ -133,7 +224,7 @@ export function App() {
       setAnalyzing(true);
       setUploadError(null);
       setErrorMsg(null);
-      setUploadStatus("Uploading files and starting site-visit analysis…");
+      setUploadStatus("Uploading site visit files and starting analysis…");
 
       try {
         const postRes = await apiFetch(`${API_BASE}/visits`, {
@@ -150,20 +241,18 @@ export function App() {
           | { visitId: string; status: string };
 
         if ("checklist" in initial) {
-          setVisit(initial);
+          resetForVisit(initial);
           setUsingFallback(false);
-          setSmsDraft(null);
-          setDialogSentSms(null);
-          setLastSms(null);
-          setSmsError(null);
           setUploadStatus(`Visit ${initial.visitId} ready.`);
+          setLiveNotice("New visit ready.");
           setAnalyzing(false);
+          setIntakeOpen(false);
           return;
         }
 
         const visitId = initial.visitId;
         setUploadStatus(
-          `Analyzing visit ${visitId.slice(0, 8)}… photo triage + transcript extraction running in background.`
+          "Triaging site photos and extracting facts from the meeting transcript…"
         );
 
         while (!controller.signal.aborted) {
@@ -184,24 +273,19 @@ export function App() {
             `${API_BASE}/visits/${encodeURIComponent(visitId)}`,
             { signal: controller.signal }
           );
-          if (pollRes.status === 202) {
-            continue;
-          }
+          if (pollRes.status === 202) continue;
           if (!pollRes.ok) {
             throw new Error(await readErrorDetail(pollRes));
           }
           const completed = (await pollRes.json()) as VisitResult;
-          setVisit(completed);
+          resetForVisit(completed);
           setUsingFallback(false);
-          setSmsDraft(null);
-          setDialogSentSms(null);
-          setLastSms(null);
-          setSmsError(null);
           setUploadStatus(
             `Analysis complete (${completed.photos.length} photos, ${completed.flags.length} flags).`
           );
-          setLiveNotice("New visit analysis complete.");
+          setLiveNotice("New site visit analysis complete.");
           setAnalyzing(false);
+          setIntakeOpen(false);
           return;
         }
       } catch (err) {
@@ -218,7 +302,7 @@ export function App() {
         }
       }
     },
-    [stopPolling]
+    [stopPolling, apiFetch, resetForVisit]
   );
 
   const handlePatchItem = useCallback(
@@ -240,6 +324,7 @@ export function App() {
         }
         const updated = (await res.json()) as VisitResult;
         setVisit(updated);
+        setSmsDraft(null);
         setLiveNotice(
           `Saved installer override (${updated.flags.length} active flags).`
         );
@@ -254,7 +339,7 @@ export function App() {
         });
       }
     },
-    [visit, usingFallback]
+    [visit, usingFallback, apiFetch]
   );
 
   const handleAddPhotos = useCallback(
@@ -279,8 +364,9 @@ export function App() {
         }
         const updated = (await res.json()) as VisitResult;
         setVisit(updated);
+        setSmsDraft(null);
         setLiveNotice(
-          `Added ${files.length} photo(s) and refreshed checklist (${updated.flags.length} active flags).`
+          `Added ${files.length} photo(s) and updated checklist.`
         );
       } catch (err) {
         const reason = err instanceof Error ? err.message : "network error";
@@ -289,15 +375,14 @@ export function App() {
         setAddingPhoto(false);
       }
     },
-    [visit, usingFallback]
+    [visit, usingFallback, apiFetch]
   );
 
-  const handleAskHomeowner = useCallback(async () => {
+  const handleDraftSms = useCallback(async () => {
     if (!visit || usingFallback) return;
     setDraftingSms(true);
-    setErrorMsg(null);
     setSmsError(null);
-    setDialogSentSms(null);
+    setSentSms(null);
     try {
       const res = await apiFetch(
         `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/ask`,
@@ -312,14 +397,14 @@ export function App() {
       }
       const draft = (await res.json()) as SmsDraft;
       setSmsDraft(draft);
-      setLiveNotice("Drafted homeowner follow-up SMS for review.");
+      setLiveNotice("Drafted homeowner follow-up SMS.");
     } catch (err) {
       const reason = err instanceof Error ? err.message : "network error";
-      setErrorMsg(`Could not draft homeowner SMS: ${reason}`);
+      setSmsError(`Could not draft homeowner SMS: ${reason}`);
     } finally {
       setDraftingSms(false);
     }
-  }, [visit, usingFallback]);
+  }, [visit, usingFallback, apiFetch]);
 
   const handleApproveSendSms = useCallback(
     async (message: string) => {
@@ -327,7 +412,6 @@ export function App() {
       setSendingSms(true);
       setSmsError(null);
       try {
-        // The server sends only text it approved for this visit, once.
         const askUrl = `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/ask`;
         const approveRes = await apiFetch(askUrl, {
           method: "POST",
@@ -337,18 +421,19 @@ export function App() {
         if (!approveRes.ok) {
           throw new Error(await readErrorDetail(approveRes));
         }
-        const { approvalId } = (await approveRes.json()) as { approvalId: string };
-        const res = await apiFetch(askUrl, {
+        const { approvalId } = (await approveRes.json()) as {
+          approvalId: string;
+        };
+        const sendRes = await apiFetch(askUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "send", approvalId }),
         });
-        if (!res.ok) {
-          throw new Error(await readErrorDetail(res));
+        if (!sendRes.ok) {
+          throw new Error(await readErrorDetail(sendRes));
         }
-        const sent = (await res.json()) as SmsSentResult;
-        setDialogSentSms(sent);
-        setLastSms(sent);
+        const sent = (await sendRes.json()) as SmsSentResult;
+        setSentSms(sent);
         setLiveNotice("Approved SMS sent via Vonage.");
       } catch (err) {
         const reason = err instanceof Error ? err.message : "network error";
@@ -357,16 +442,106 @@ export function App() {
         setSendingSms(false);
       }
     },
-    [visit, usingFallback]
+    [visit, usingFallback, apiFetch]
   );
 
-  const handleCloseSmsDialog = useCallback(() => {
-    setSmsDraft(null);
-    setDialogSentSms(null);
-    setSmsError(null);
-  }, []);
+  // Auto-draft SMS when opening Tab 6 so the homeowner view is immediately ready to review
+  useEffect(() => {
+    if (
+      activeTab === "homeowner" &&
+      visit &&
+      !usingFallback &&
+      !smsDraft &&
+      !sentSms &&
+      !draftingSms &&
+      !smsError
+    ) {
+      void handleDraftSms();
+    }
+  }, [
+    activeTab,
+    visit,
+    usingFallback,
+    smsDraft,
+    sentSms,
+    draftingSms,
+    smsError,
+    handleDraftSms,
+  ]);
 
-  const showUploadPanel = uploadOpen || analyzing || Boolean(uploadError);
+  const index = useMemo(
+    () => (visit ? buildVisitIndex(visit) : null),
+    [visit]
+  );
+
+  const offerExtras = useMemo(
+    () =>
+      visit && index
+        ? extractOfferExtras(visit, index.handoffByTeam.get("offer"))
+        : [],
+    [visit, index]
+  );
+
+  const workflowTabs: WorkflowTabDef[] = useMemo(() => {
+    if (!index) return [];
+    const docOpenCount = index.counts.missing + index.counts.conflict;
+    const docStatus: HandoffStatus =
+      index.counts.conflict > 0
+        ? "blocked"
+        : index.counts.missing > 0
+          ? "warn"
+          : "ready";
+
+    const teamTab = (
+      id: WorkspaceTabId,
+      step: number,
+      label: string,
+      team: "planning" | "offer" | "grid" | "crew" | "homeowner"
+    ): WorkflowTabDef => {
+      const row = index.handoffByTeam.get(team);
+      const status: HandoffStatus = row?.status ?? "ready";
+      const count = row?.count ?? 0;
+      const badgeText =
+        status === "ready"
+          ? "Ready"
+          : status === "blocked"
+            ? `Blocked · ${count}`
+            : `${count}`;
+      return { id, step, label, status, count, badgeText };
+    };
+
+    return [
+      {
+        id: "site-doc",
+        step: 1,
+        label: "Site documentation",
+        status: docStatus,
+        count: docOpenCount,
+        badgeText: docOpenCount === 0 ? "Ready" : `${docOpenCount} open`,
+      },
+      teamTab("planning", 2, "Planning & Existing", "planning"),
+      teamTab("offer", 3, "Offer & Extras", "offer"),
+      teamTab("grid", 4, "Grid registration", "grid"),
+      teamTab("crew", 5, "Install crew", "crew"),
+      teamTab("homeowner", 6, "Homeowner (SMS)", "homeowner"),
+    ];
+  }, [index]);
+
+  const handleJumpToItem = useCallback(
+    (itemId: string) => {
+      if (!index) return;
+      const segKey = index.itemSegmentKeyById.get(itemId);
+      setActiveTab("site-doc");
+      if (segKey) {
+        setSiteDocSelection({ mode: "segment", segmentKey: segKey });
+      }
+      setHighlightedItemId(itemId);
+      window.setTimeout(() => {
+        setHighlightedItemId((cur) => (cur === itemId ? null : cur));
+      }, 2400);
+    },
+    [index]
+  );
 
   if (needsLogin) {
     return (
@@ -374,8 +549,10 @@ export function App() {
         <p className="login-brand">Site Visit Copilot · for Reonic</p>
         <LoginCard
           apiBase={API_BASE}
+          notice={loginNotice}
           onSignedIn={() => {
             setNeedsLogin(false);
+            setLoginNotice(null);
             void loadSample();
           }}
         />
@@ -383,20 +560,42 @@ export function App() {
     );
   }
 
+  const lightboxLabel =
+    previewPhoto && index
+      ? formatPhotoShortLabel(
+          previewPhoto.file,
+          index.photoByFile,
+          index.slotTitleById
+        )
+      : "Site photo";
+
   return (
     <div className="app-frame">
+      <a href="#main-content" className="skip-link visually-hidden">
+        Skip to content
+      </a>
+
+      {/* Compact Reonic project top bar */}
       <header className="app-header">
         <div className="app-header-inner">
           <div className="brand-lockup">
             <span className="brand-dot" aria-hidden="true" />
-            <div>
-              <h1 className="brand-title">Site Visit Copilot · for Reonic</h1>
-              <p className="subtitle">
-                Site-visit checklist, grounded evidence, team readiness, and risk
-                flags
-              </p>
+            <div className="breadcrumb-wrap">
+              <h1 className="brand-title">
+                <span>Site Visit Copilot · for Reonic</span>
+                {visit && (
+                  <span className="breadcrumb-sep" aria-hidden="true">
+                    {" "}
+                    /{" "}
+                  </span>
+                )}
+                {visit && (
+                  <span className="breadcrumb-visit">{visit.visitId}</span>
+                )}
+              </h1>
             </div>
           </div>
+
           <div className="header-actions">
             <span
               className={
@@ -409,50 +608,73 @@ export function App() {
             </span>
             <button
               type="button"
-              className={showUploadPanel ? "btn-secondary is-active" : "btn-dark-pill"}
-              aria-expanded={showUploadPanel}
-              aria-controls="new-visit-panel"
-              onClick={() => setUploadOpen((open) => !open)}
+              className="btn-dark-pill"
+              aria-expanded={intakeOpen}
+              aria-controls="intake-drawer"
+              onClick={() => setIntakeOpen(true)}
             >
-              {showUploadPanel ? "Hide upload" : "+ New visit"}
+              + New visit
             </button>
-            <button type="button" className="btn-secondary" onClick={loadSample}>
+            <button
+              type="button"
+              className="btn-primary-soft"
+              disabled={!visit}
+              onClick={() => setSyncOpen(true)}
+            >
+              Sync to Reonic
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                void loadSample();
+              }}
+            >
               Reload sample
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => {
+                void handleSignOut();
+              }}
+            >
+              Sign out
             </button>
           </div>
         </div>
+
+        {/* Single numbered Reonic workflow tab bar */}
+        {workflowTabs.length > 0 && (
+          <WorkflowTabs
+            tabs={workflowTabs}
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+          />
+        )}
       </header>
 
       <div className="app-shell">
-        <main className="app-main">
-          {showUploadPanel && (
-            <div id="new-visit-panel">
-              <UploadForm
-                onSubmitVisit={handleSubmitVisit}
-                analyzing={analyzing}
-                elapsedSeconds={elapsedSeconds}
-                statusMessage={uploadStatus}
-                errorMessage={uploadError}
-              />
-            </div>
-          )}
-
+        <main id="main-content" className="app-main" tabIndex={-1}>
           {errorMsg && (
             <div className="banner-warn" role="alert">
               <span>{errorMsg}</span>
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={loadSample}
+                onClick={() => {
+                  void loadSample();
+                }}
               >
                 Retry
               </button>
             </div>
           )}
 
-          <span className="visually-hidden" role="status" aria-live="polite">
+          {/* Centralized polite live region for notices */}
+          <div className="visually-hidden" role="status" aria-live="polite">
             {liveNotice ?? ""}
-          </span>
+          </div>
 
           {loading && !visit ? (
             <section
@@ -462,22 +684,6 @@ export function App() {
             >
               <div className="card skeleton-card">
                 <div className="skeleton-line skeleton-w-40" />
-                <div className="skeleton-pills">
-                  <span className="skeleton-pill" />
-                  <span className="skeleton-pill" />
-                  <span className="skeleton-pill" />
-                  <span className="skeleton-pill" />
-                </div>
-              </div>
-              <div className="card skeleton-card">
-                <div className="skeleton-line skeleton-w-30" />
-                <div className="skeleton-tabs">
-                  <span className="skeleton-tab" />
-                  <span className="skeleton-tab" />
-                  <span className="skeleton-tab" />
-                  <span className="skeleton-tab" />
-                  <span className="skeleton-tab" />
-                </div>
                 <div className="skeleton-line skeleton-w-80" />
                 <div className="skeleton-line skeleton-w-60" />
               </div>
@@ -488,32 +694,185 @@ export function App() {
               </div>
             </section>
           ) : (
-            visit && (
-              <ChecklistView
-                visit={visit}
-                apiBase={API_BASE}
-                disabled={usingFallback}
-                savingItems={savingItems}
-                addingPhoto={addingPhoto}
-                draftingSms={draftingSms}
-                lastSms={lastSms}
-                onPatchItem={handlePatchItem}
-                onAddPhotos={handleAddPhotos}
-                onAskHomeowner={handleAskHomeowner}
-              />
+            visit &&
+            index && (
+              <div
+                role="tabpanel"
+                aria-labelledby={`workspace-tab-${activeTab}`}
+                className="workspace-panel-host"
+              >
+                {activeTab === "site-doc" && (
+                  <ChecklistView
+                    visit={visit}
+                    apiBase={API_BASE}
+                    index={index}
+                    selection={siteDocSelection}
+                    highlightedItemId={highlightedItemId}
+                    disabled={usingFallback}
+                    savingItems={savingItems}
+                    addingPhoto={addingPhoto}
+                    onSelect={setSiteDocSelection}
+                    onJumpToItem={handleJumpToItem}
+                    onGoToPlanning={() => setActiveTab("planning")}
+                    onPatchItem={handlePatchItem}
+                    onAddPhotos={handleAddPhotos}
+                    onPreviewPhoto={setPreviewPhoto}
+                  />
+                )}
+
+                {activeTab === "planning" && (
+                  <PlanningExistingTab
+                    visit={visit}
+                    apiBase={API_BASE}
+                    index={index}
+                    row={index.handoffByTeam.get("planning")}
+                    onJumpToItem={handleJumpToItem}
+                    onPreviewPhoto={setPreviewPhoto}
+                  />
+                )}
+
+                {activeTab === "offer" && (
+                  <OfferExtrasTab
+                    visit={visit}
+                    apiBase={API_BASE}
+                    index={index}
+                    row={index.handoffByTeam.get("offer")}
+                    onJumpToItem={handleJumpToItem}
+                    onPreviewPhoto={setPreviewPhoto}
+                  />
+                )}
+
+                {activeTab === "grid" && (
+                  <SimpleTeamTab
+                    eyebrow="Grid registration"
+                    title="Grid operator registration readiness"
+                    lead="Required grid registration documents, meter readings, and main fuse checks."
+                    emptyMessage="No open blockers — Grid registration can start right away."
+                    row={index.handoffByTeam.get("grid")}
+                    index={index}
+                    onJumpToItem={handleJumpToItem}
+                  />
+                )}
+
+                {activeTab === "crew" && (
+                  <SimpleTeamTab
+                    eyebrow="Install crew"
+                    title="Site safety, access & installation hazards"
+                    lead="Physical constraints flagged from site photos and walkthrough notes."
+                    emptyMessage="No site hazards flagged — Install crew has clear access."
+                    row={index.handoffByTeam.get("crew")}
+                    index={index}
+                    onJumpToItem={handleJumpToItem}
+                  />
+                )}
+
+                {activeTab === "homeowner" && (
+                  <HomeownerSmsTab
+                    row={index.handoffByTeam.get("homeowner")}
+                    index={index}
+                    disabled={usingFallback}
+                    draft={smsDraft}
+                    drafting={draftingSms}
+                    sending={sendingSms}
+                    sentResult={sentSms}
+                    sendError={smsError}
+                    onDraftSms={handleDraftSms}
+                    onApproveSend={handleApproveSendSms}
+                    onJumpToItem={handleJumpToItem}
+                  />
+                )}
+              </div>
             )
           )}
         </main>
       </div>
 
-      <AskHomeownerDialog
-        draft={smsDraft}
-        sending={sendingSms}
-        sentResult={dialogSentSms}
-        sendError={smsError}
-        onApproveSend={handleApproveSendSms}
-        onClose={handleCloseSmsDialog}
+      {/* Intake drawer (unified dropzone) */}
+      <IntakeDrawer
+        open={intakeOpen}
+        onClose={() => {
+          if (!analyzing) setIntakeOpen(false);
+        }}
+        onSubmitVisit={handleSubmitVisit}
+        analyzing={analyzing}
+        elapsedSeconds={elapsedSeconds}
+        statusMessage={uploadStatus}
+        errorMessage={uploadError}
       />
+
+      {/* Demo Sync to Reonic dialog */}
+      {visit && index && (
+        <SyncDialog
+          open={syncOpen}
+          visit={visit}
+          index={index}
+          offerExtras={offerExtras}
+          onClose={() => setSyncOpen(false)}
+          onSynced={() =>
+            setLiveNotice("Demo sync preview confirmed; no network call sent.")
+          }
+        />
+      )}
+
+      {/* Photo lightbox modal */}
+      <dialog
+        ref={lightboxRef}
+        className="photo-dialog"
+        aria-labelledby={lightboxTitleId}
+        onPointerDown={(event) => {
+          const dlg = lightboxRef.current;
+          if (!dlg) return;
+          const rect = dlg.getBoundingClientRect();
+          lightboxPressedOutsideRef.current =
+            event.clientX < rect.left ||
+            event.clientX > rect.right ||
+            event.clientY < rect.top ||
+            event.clientY > rect.bottom;
+        }}
+        onPointerUp={(event) => {
+          const dlg = lightboxRef.current;
+          if (!dlg) return;
+          const rect = dlg.getBoundingClientRect();
+          const outside =
+            event.clientX < rect.left ||
+            event.clientX > rect.right ||
+            event.clientY < rect.top ||
+            event.clientY > rect.bottom;
+          if (lightboxPressedOutsideRef.current && outside) {
+            setPreviewPhoto(null);
+          }
+          lightboxPressedOutsideRef.current = false;
+        }}
+      >
+        {previewPhoto && visit && (
+          <div className="dialog-inner">
+            <div className="dialog-head">
+              <h1 id={lightboxTitleId} className="dialog-title">
+                {lightboxLabel}
+              </h1>
+              <button
+                type="button"
+                className="btn-secondary"
+                autoFocus
+                onClick={() => setPreviewPhoto(null)}
+              >
+                Close
+              </button>
+            </div>
+            <img
+              src={photoUrl(API_BASE, visit.visitId, previewPhoto.file)}
+              alt={lightboxLabel}
+              className="dialog-img"
+            />
+            <p className="dialog-meta">
+              <span className={`quality-tag quality-${previewPhoto.quality}`}>
+                quality: {previewPhoto.quality}
+              </span>
+              <span>{previewPhoto.shows}</span>
+            </p>
+          </div>
+        )}
+      </dialog>
     </div>
   );
 }
