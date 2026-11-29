@@ -13,13 +13,23 @@ import wave
 from pathlib import Path
 from typing import Any
 
+from urllib.parse import urlparse
+
 import websockets
 
 from server.pipeline.photos import REPO_ROOT, _load_dotenv_if_needed
+from server.security import write_file_under
 
 logger = logging.getLogger("pipeline.voice")
 
 DEFAULT_GRADIUM_STT_URL = "wss://eu.api.gradium.ai/api/speech/asr"
+DEFAULT_GRADIUM_TTS_URL = "wss://eu.api.gradium.ai/api/speech/tts"
+TTS_SAMPLE_RATE_DEFAULT = 48000
+TTS_VOICES: dict[str, tuple[str, ...]] = {
+    # Verified Gradium catalog voices (American English + German adult voices).
+    "en-us": ("POBHtemksfWQbng0", "_6Aslh2DxfmnRLmP"),  # Garrett, Russell
+    "de": ("Kf5m22mROozoMWj3", "3ZKKapPOvuWFcw9f"),  # Mats, Anton
+}
 TARGET_SAMPLE_RATE = 24000
 TARGET_SAMPLE_WIDTH = 2
 TARGET_CHANNELS = 1
@@ -52,6 +62,32 @@ def _load_gradium_api_key() -> str:
 def _gradium_stt_url() -> str:
     _load_dotenv_if_needed()
     return (os.environ.get("GRADIUM_STT_URL") or DEFAULT_GRADIUM_STT_URL).strip() or DEFAULT_GRADIUM_STT_URL
+
+
+def _gradium_tts_url() -> str:
+    _load_dotenv_if_needed()
+    raw = (os.environ.get("GRADIUM_TTS_URL") or DEFAULT_GRADIUM_TTS_URL).strip() or DEFAULT_GRADIUM_TTS_URL
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "wss" or not (host == "gradium.ai" or host.endswith(".gradium.ai")):
+        raise GradiumConfigError("GRADIUM_TTS_URL must use wss:// on a gradium.ai host.")
+    return raw
+
+
+def _pcm_to_wav_bytes(
+    pcm_bytes: bytes,
+    *,
+    sample_rate: int = TTS_SAMPLE_RATE_DEFAULT,
+    channels: int = TARGET_CHANNELS,
+    sample_width: int = TARGET_SAMPLE_WIDTH,
+) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(sample_width)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
 
 
 def decode_audio_to_pcm24k(audio_bytes: bytes) -> tuple[bytes, float]:
@@ -401,6 +437,139 @@ def transcribe_audio_file(
         use_cache=use_cache,
         cache_dir=cache_dir,
     )
+
+
+def _resolve_tts_voice_id(voice_id: str | None, language: str) -> str:
+    if voice_id and voice_id.strip():
+        return voice_id.strip()
+    key = (language or "en-us").strip().lower()
+    if key.startswith("de"):
+        return TTS_VOICES["de"][0]
+    return TTS_VOICES["en-us"][0]
+
+
+async def synthesize_speech_bytes_async(
+    text: str,
+    *,
+    voice_id: str | None = None,
+    language: str = "en-us",
+    timeout_s: float = 90.0,
+) -> tuple[bytes, float]:
+    """Synthesize spoken audio via Gradium TTS WebSocket API and return (wav_bytes, duration_s)."""
+    clean_text = text.strip()
+    if not clean_text:
+        raise ValueError("TTS input text cannot be empty.")
+
+    api_key = _load_gradium_api_key()
+    target_url = _gradium_tts_url()
+    chosen_voice = _resolve_tts_voice_id(voice_id, language)
+    pcm_chunks: list[bytes] = []
+    sample_rate = TTS_SAMPLE_RATE_DEFAULT
+
+    async def _run() -> None:
+        nonlocal sample_rate
+        async with websockets.connect(
+            target_url,
+            additional_headers={"x-api-key": api_key},
+            open_timeout=15,
+            close_timeout=10,
+        ) as ws:
+            setup_msg = {
+                "type": "setup",
+                "model_name": "default",
+                "voice_id": chosen_voice,
+                "output_format": "pcm",
+            }
+            await ws.send(json.dumps(setup_msg))
+            first_raw = await ws.recv()
+            first = json.loads(first_raw)
+            if first.get("type") == "error":
+                raise GradiumVoiceError(str(first.get("message") or "Gradium TTS setup rejected."))
+            if first.get("type") != "ready":
+                raise GradiumVoiceError(f"Unexpected Gradium TTS handshake frame: {first.get('type')}")
+
+            sample_rate = int(first.get("sample_rate") or TTS_SAMPLE_RATE_DEFAULT)
+            await ws.send(json.dumps({"type": "text", "text": clean_text}))
+            await ws.send(json.dumps({"type": "end_of_stream"}))
+
+            try:
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    mtype = msg.get("type")
+                    if mtype == "audio":
+                        b64 = msg.get("audio")
+                        if isinstance(b64, str) and b64:
+                            pcm_chunks.append(base64.b64decode(b64))
+                    elif mtype == "error":
+                        raise GradiumVoiceError(str(msg.get("message") or "Gradium TTS stream error."))
+                    elif mtype == "end_of_stream":
+                        break
+            except websockets.exceptions.ConnectionClosedOK:
+                pass
+
+    try:
+        await asyncio.wait_for(_run(), timeout=timeout_s)
+    except GradiumVoiceError:
+        raise
+    except TimeoutError as exc:
+        logger.error("gradium tts timeout after %.1fs", timeout_s)
+        raise GradiumVoiceError("Gradium TTS request timed out.") from exc
+    except Exception as exc:
+        logger.error("gradium tts connection failed error=%s", type(exc).__name__)
+        raise GradiumVoiceError(f"Gradium TTS request failed ({type(exc).__name__}).") from exc
+
+    pcm_bytes = b"".join(pcm_chunks)
+    if not pcm_bytes:
+        raise GradiumVoiceError("Gradium TTS returned no audio frames.")
+
+    duration_s = round(len(pcm_bytes) / (sample_rate * TARGET_SAMPLE_WIDTH * TARGET_CHANNELS), 2)
+    wav_bytes = _pcm_to_wav_bytes(pcm_bytes, sample_rate=sample_rate)
+    logger.info(
+        "voice synthesized voice=%s chars=%d duration=%.2fs bytes=%d",
+        chosen_voice,
+        len(clean_text),
+        duration_s,
+        len(wav_bytes),
+    )
+    return wav_bytes, duration_s
+
+
+def synthesize_speech_bytes(
+    text: str,
+    *,
+    voice_id: str | None = None,
+    language: str = "en-us",
+    timeout_s: float = 90.0,
+) -> tuple[bytes, float]:
+    """Synchronous wrapper around Gradium TTS synthesis."""
+    return asyncio.run(
+        synthesize_speech_bytes_async(
+            text,
+            voice_id=voice_id,
+            language=language,
+            timeout_s=timeout_s,
+        )
+    )
+
+
+def synthesize_speech_to_file(
+    text: str,
+    out_dir: Path,
+    rel_path: str | Path,
+    *,
+    voice_id: str | None = None,
+    language: str = "en-us",
+    timeout_s: float = 90.0,
+) -> float:
+    """Synthesize speech via Gradium TTS and save WAV safely inside out_dir."""
+    wav_bytes, duration_s = synthesize_speech_bytes(
+        text,
+        voice_id=voice_id,
+        language=language,
+        timeout_s=timeout_s,
+    )
+    write_file_under(out_dir, rel_path, wav_bytes)
+    return duration_s
 
 
 def _main() -> int:

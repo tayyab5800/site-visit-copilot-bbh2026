@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import logging
@@ -267,3 +268,71 @@ def test_voice_transcribe_endpoint_and_visit_audio_upload(monkeypatch, tmp_path:
     assert item["result"]["status"] == "filled"
     assert item["result"]["value"] == "p-yes"
     assert any(f["level"] == "risk" and "meter cabinet" in f["text"].lower() for f in final_data["flags"])
+
+
+def test_synthesize_speech_bytes_streams_wav_and_hides_api_key(monkeypatch, tmp_path: Path, caplog):
+    test_marker = "test-gradium-token-never-logged"
+    monkeypatch.setattr(voice_mod, "_load_dotenv_if_needed", lambda: None)
+    monkeypatch.setenv("GRADIUM_API_KEY", test_marker)
+    monkeypatch.delenv("GRADIUM_TTS_URL", raising=False)
+
+    # 0.5 s of 16-bit mono PCM at 48 kHz = 48000 bytes split across 2 audio frames
+    half_sec_pcm = b"\x02\x00" * 24000
+    chunk_a = base64.b64encode(half_sec_pcm[:24000]).decode("ascii")
+    chunk_b = base64.b64encode(half_sec_pcm[24000:]).decode("ascii")
+
+    capture: dict[str, Any] = {"calls": 0}
+
+    def fake_connect(url, additional_headers=None, **kwargs):
+        capture["calls"] += 1
+        capture["url"] = url
+        capture["headers"] = additional_headers or {}
+        events = [
+            {"type": "ready", "model_name": "test-tts", "sample_rate": 48000, "frame_size": 3840},
+            {"type": "audio", "audio": chunk_a},
+            {"type": "audio", "audio": chunk_b},
+            {"type": "end_of_stream"},
+        ]
+        return _FakeGradiumWS(events, capture)
+
+    monkeypatch.setattr(voice_mod.websockets, "connect", fake_connect)
+
+    with pytest.raises(ValueError):
+        voice_mod.synthesize_speech_bytes("   ")
+
+    with caplog.at_level(logging.INFO):
+        duration_s = voice_mod.synthesize_speech_to_file(
+            "Installer voice note: cellar passage is 74 cm wide and meter serial is 1EMH001234.",
+            tmp_path,
+            "notes/en_note.wav",
+            language="en-us",
+        )
+
+    assert capture["calls"] == 1
+    assert capture["url"] == voice_mod.DEFAULT_GRADIUM_TTS_URL
+    assert capture["headers"] == {"x-api-key": test_marker}
+    assert capture["sent"][0] == {
+        "type": "setup",
+        "model_name": "default",
+        "voice_id": voice_mod.TTS_VOICES["en-us"][0],
+        "output_format": "pcm",
+    }
+    assert capture["sent"][1]["type"] == "text"
+    assert "74 cm" in capture["sent"][1]["text"]
+    assert capture["sent"][2] == {"type": "end_of_stream"}
+
+    assert duration_s == pytest.approx(0.5, abs=0.01)
+    saved = tmp_path / "notes" / "en_note.wav"
+    assert saved.is_file()
+    with wave.open(io.BytesIO(saved.read_bytes()), "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getsampwidth() == 2
+        assert wf.getframerate() == 48000
+        assert wf.getnframes() == 24000
+
+    assert test_marker not in caplog.text
+
+    # Reject non-gradium TTS URL overrides (SSRF protection)
+    monkeypatch.setenv("GRADIUM_TTS_URL", "wss://example.com/tts")
+    with pytest.raises(voice_mod.GradiumConfigError):
+        voice_mod.synthesize_speech_bytes("hello")
