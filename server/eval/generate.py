@@ -12,6 +12,7 @@ from google import genai
 from pydantic import BaseModel, Field
 
 from server.eval.second_checklist import build_second_checklist
+from server.security import confined_path, write_bytes_no_follow
 from server.pipeline.photos import (
     DEFAULT_MODEL,
     FALLBACK_MODEL,
@@ -26,6 +27,12 @@ IMAGE_MODEL = "gemini-3.1-flash-image"
 IMAGE_FALLBACK_MODEL = "gemini-3.1-flash-lite-image"
 DEFAULT_OUT_DIR = REPO_ROOT / "data" / "reonic" / "testcases"
 REONIC_CHECKLIST_PATH = REPO_ROOT / "data" / "reonic" / "checklist.example.en.json"
+DATA_ROOT = REPO_ROOT / "data"
+
+
+def _write_text(out_dir: Path, path: Path, text: str) -> None:
+    """Write a generated artifact inside out_dir, never through a symlink."""
+    write_bytes_no_follow(confined_path(out_dir, path.relative_to(out_dir)), text.encode("utf-8"))
 
 
 class _SegmentOut(BaseModel):
@@ -120,8 +127,7 @@ def _generate_image(client: genai.Client, prompt: str, out_path: Path) -> None:
             img = interaction.output_image
             if img is None or not img.data:
                 raise RuntimeError(f"No output_image returned by {current}")
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_bytes(base64.b64decode(img.data))
+            write_bytes_no_follow(out_path, base64.b64decode(img.data))
             return
         except Exception as exc:
             last_err = exc
@@ -427,6 +433,7 @@ def generate_all(
     reonic_cl = json.loads(REONIC_CHECKLIST_PATH.read_text(encoding="utf-8"))
     custom_cl = build_second_checklist()
 
+    out_dir = confined_path(DATA_ROOT, Path(out_dir).absolute())
     out_dir.mkdir(parents=True, exist_ok=True)
     visits_dir = out_dir / "visits"
     transcripts_dir = out_dir / "transcripts"
@@ -436,7 +443,7 @@ def generate_all(
     photos_dir.mkdir(parents=True, exist_ok=True)
 
     custom_cl_path = out_dir / "checklist.custom.json"
-    custom_cl_path.write_text(json.dumps(custom_cl, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _write_text(out_dir, custom_cl_path, json.dumps(custom_cl, indent=2, ensure_ascii=False) + "\n")
     logger.info("wrote second checklist %s", custom_cl_path.relative_to(REPO_ROOT))
 
     visit_specs = _build_answers_first_specs(reonic_cl, custom_cl)
@@ -449,7 +456,7 @@ def generate_all(
         if force or not tx_path.is_file():
             logger.info("generating transcript %s (%s)", vid, spec["language"])
             tx = _generate_transcript(client, _prompt_for_visit(spec), model=model)
-            tx_path.write_text(json.dumps(tx, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            _write_text(out_dir, tx_path, json.dumps(tx, indent=2, ensure_ascii=False) + "\n")
             logger.info("generated %s (%d segments)", tx_path.name, len(tx.get("segments", [])))
         else:
             logger.info("reusing existing transcript %s", tx_path.name)
@@ -465,12 +472,10 @@ def generate_all(
             "expected_items": spec["expected_items"],
             "expected_risk_keywords": spec["expected_risk_keywords"],
         }
-        (visits_dir / f"{vid}.json").write_text(
-            json.dumps(case_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
+        _write_text(out_dir, visits_dir / f"{vid}.json", json.dumps(case_doc, indent=2, ensure_ascii=False) + "\n")
 
     def _run_photo(pspec: dict[str, Any]) -> dict[str, Any]:
-        out_path = photos_dir / pspec["filename"]
+        out_path = confined_path(photos_dir, pspec["filename"])
         if force or not out_path.is_file():
             logger.info("generating unseen photo %s via %s", pspec["filename"], IMAGE_MODEL)
             _generate_image(client, pspec["prompt"], out_path)
@@ -496,9 +501,7 @@ def generate_all(
         "checklist_path": "data/reonic/checklist.example.en.json",
         "photos": photo_manifest_entries,
     }
-    (out_dir / "unseen_photos.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    _write_text(out_dir, out_dir / "unseen_photos.json", json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     logger.info("wrote unseen photo manifest (%d photos)", len(photo_manifest_entries))
 
 

@@ -612,8 +612,10 @@ def test_end_to_end_cached_pipeline_on_transcript1_and_risk_photos() -> None:
     for b in res["checklist"]["blocks"]:
         for s in b["segments"]:
             for it in s["items"]:
-                if it["type"] in ("Title", "Description", "Signature"):
+                if it["type"] in ("Title", "Description"):
                     assert "result" not in it
+                elif it["type"] == "Signature":
+                    assert it["result"]["status"] == "needs_human"
                 else:
                     fillable += 1
                     assert "result" in it

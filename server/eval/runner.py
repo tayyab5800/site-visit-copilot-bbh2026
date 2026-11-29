@@ -8,11 +8,18 @@ from typing import Any
 from server.eval.second_checklist import build_second_checklist
 from server.pipeline.photos import DEFAULT_MODEL, REPO_ROOT, triage_photos
 from server.pipeline.resolve import run_visit_pipeline
+from server.security import confined_path, write_bytes_no_follow
 
 logger = logging.getLogger("eval.runner")
 
 DEFAULT_TESTCASES_DIR = REPO_ROOT / "data" / "reonic" / "testcases"
 DEFAULT_DEMO_VISIT_PATH = REPO_ROOT / "data" / "reonic" / "demo_visit.json"
+DATA_ROOT = REPO_ROOT / "data"
+
+
+def _data_file(rel: str | Path) -> Path:
+    """A repo-relative path from a test case: it must stay inside data/ and pass through no symlink."""
+    return confined_path(DATA_ROOT, REPO_ROOT / rel)
 FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
 
 _FLAG_TAG_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -135,9 +142,9 @@ def evaluate_visit_case(
     use_cache: bool = True,
 ) -> dict[str, Any]:
     case = json.loads(case_path.read_text(encoding="utf-8"))
-    checklist_path = (REPO_ROOT / case["checklist_path"]).resolve()
-    transcript_path = (REPO_ROOT / case["transcript_path"]).resolve()
-    photo_paths = [(REPO_ROOT / p).resolve() for p in case.get("photo_paths", [])]
+    checklist_path = _data_file(case["checklist_path"])
+    transcript_path = _data_file(case["transcript_path"])
+    photo_paths = [_data_file(p) for p in case.get("photo_paths", [])]
 
     checklist = json.loads(checklist_path.read_text(encoding="utf-8"))
     transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
@@ -265,10 +272,11 @@ def evaluate_cross_checklist_flags(
     use_cache: bool = True,
 ) -> dict[str, Any]:
     """Run the same demo visit on both checklists and compare domain risk + conflict flags (T22)."""
+    demo_visit_path = confined_path(DATA_ROOT, demo_visit_path.absolute())
     demo = json.loads(demo_visit_path.read_text(encoding="utf-8"))
     reonic_dir = demo_visit_path.parent
     example_checklist = json.loads(
-        (reonic_dir / demo.get("checklist", "checklist.example.en.json")).read_text(encoding="utf-8")
+        confined_path(reonic_dir, demo.get("checklist", "checklist.example.en.json")).read_text(encoding="utf-8")
     )
     if second_checklist_path is not None and second_checklist_path.is_file():
         second_checklist = json.loads(second_checklist_path.read_text(encoding="utf-8"))
@@ -277,12 +285,13 @@ def evaluate_cross_checklist_flags(
 
     transcript_name = demo.get("transcript")
     transcript = (
-        json.loads((reonic_dir / transcript_name).read_text(encoding="utf-8"))
+        json.loads(confined_path(reonic_dir, transcript_name).read_text(encoding="utf-8"))
         if transcript_name
         else None
     )
     images_dir = reonic_dir / "images"
-    photo_paths = [images_dir / fname for fname in demo.get("photos", []) if (images_dir / fname).is_file()]
+    photo_paths = [confined_path(images_dir, fname) for fname in demo.get("photos", [])]
+    photo_paths = [p for p in photo_paths if p.is_file()]
 
     ex_res = run_visit_pipeline(
         example_checklist,
@@ -326,11 +335,11 @@ def evaluate_unseen_photos(
     use_cache: bool = True,
 ) -> dict[str, Any]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    checklist_path = (REPO_ROOT / manifest["checklist_path"]).resolve()
+    checklist_path = _data_file(manifest["checklist_path"])
     checklist = json.loads(checklist_path.read_text(encoding="utf-8"))
 
     entries: list[dict[str, Any]] = manifest.get("photos", [])
-    photo_paths = [(REPO_ROOT / e["path"]).resolve() for e in entries]
+    photo_paths = [_data_file(e["path"]) for e in entries]
     results = triage_photos(photo_paths, checklist, model=model, use_cache=use_cache)
 
     primary_ok = 0
@@ -502,13 +511,14 @@ def run_eval(
     use_cache: bool = True,
     write_report: bool = True,
 ) -> dict[str, Any]:
+    testcases_dir = confined_path(DATA_ROOT, Path(testcases_dir).absolute())
     visits_dir = testcases_dir / "visits"
     if not visits_dir.is_dir():
         raise FileNotFoundError(
             f"No testcases found at {visits_dir}; run 'python -m server.eval.generate' first."
         )
 
-    case_paths = sorted(visits_dir.glob("*.json"))
+    case_paths = [confined_path(visits_dir, p.name) for p in sorted(visits_dir.glob("*.json"))]
     visit_reports = [evaluate_visit_case(p, model=model, use_cache=use_cache) for p in case_paths]
 
     photos_manifest = testcases_dir / "unseen_photos.json"
@@ -537,9 +547,9 @@ def run_eval(
         "unseen_photos": photo_report,
     }
     if write_report:
-        (testcases_dir / "eval_report.json").write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
+        write_bytes_no_follow(
+            confined_path(testcases_dir, "eval_report.json"),
+            (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
         )
     return payload
 

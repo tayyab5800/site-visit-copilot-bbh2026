@@ -138,25 +138,58 @@ def extract_checklist_questions(checklist: dict[str, Any]) -> list[ChecklistQues
     return questions
 
 
-def _questions_fingerprint(questions: list[ChecklistQuestion]) -> str:
-    payload = [
-        (
-            q.code,
-            q.item_id,
-            q.item_type,
-            q.title,
-            [(o.code, o.part_id, o.text) for o in q.options],
-        )
-        for q in questions
-    ]
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+def canonical_checklist(node: Any) -> Any:
+    """The checklist without runtime `result` fields: what a cache key must cover."""
+    if isinstance(node, dict):
+        return {k: canonical_checklist(v) for k, v in node.items() if k != "result"}
+    if isinstance(node, list):
+        return [canonical_checklist(v) for v in node]
+    return node
 
 
-def _transcript_fingerprint(segments: list[dict[str, Any]]) -> str:
-    canonical = [
-        (s["index"], s["timeSeconds"], s["speaker"], s["text"]) for s in segments
-    ]
-    return hashlib.sha256(json.dumps(canonical, ensure_ascii=False).encode("utf-8")).hexdigest()
+def _facts_cache_key(segments: list[dict[str, Any]], meeting_name: str, checklist: dict[str, Any]) -> str:
+    """SHA-256 over every prompt input (segments, meeting name, whole checklist), so no other request shares it."""
+    payload = {
+        "segments": [(s["index"], s["timeSeconds"], s["speaker"], s["text"]) for s in segments],
+        "meeting": meeting_name,
+        "checklist": canonical_checklist(checklist),
+    }
+    blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _revalidate_cached_facts(
+    facts: Any, segments: list[dict[str, Any]], questions: list[ChecklistQuestion]
+) -> list[dict[str, Any]]:
+    """Keep only cached facts that still check out: known items and options, quotes found verbatim in the transcript."""
+    if not isinstance(facts, list):
+        return []
+    by_item = {q.item_id: q for q in questions}
+    kept: list[dict[str, Any]] = []
+    for fact in facts:
+        if not isinstance(fact, dict):
+            continue
+        item_id = fact.get("item_id")
+        question = by_item.get(item_id) if item_id else None
+        if item_id and question is None:
+            continue
+        allowed_parts = {o.part_id for o in question.options} if question else set()
+        if any(pid not in allowed_parts for pid in fact.get("proposed_part_ids") or []):
+            continue
+        evidence = []
+        for ev in fact.get("evidence") or []:
+            idx = ev.get("segment") if isinstance(ev, dict) else None
+            quote = ev.get("quote") if isinstance(ev, dict) else None
+            if (
+                isinstance(idx, int)
+                and isinstance(quote, str)
+                and 0 <= idx < len(segments)
+                and _find_verbatim_substring(quote, segments[idx]["text"]) is not None
+            ):
+                evidence.append({**ev, "time": segments[idx]["timeSeconds"]})
+        if evidence:
+            kept.append({**fact, "evidence": evidence})
+    return kept
 
 
 def _format_transcript(segments: list[dict[str, Any]]) -> str:
@@ -317,11 +350,9 @@ def _call_gemini_transcript(
     ) from last_err
 
 
-def _cache_file_path(
-    cache_dir: Path, transcript_hash: str, questions_hash: str, model: str
-) -> Path:
+def _cache_file_path(cache_dir: Path, key: str, model: str) -> Path:
     safe_model = model.replace("/", "_").replace(":", "_")
-    return cache_dir / f"{transcript_hash}_{questions_hash}_{safe_model}_{PROMPT_VERSION}.json"
+    return cache_dir / f"{key}_{safe_model}_{PROMPT_VERSION}.json"
 
 
 def extract_transcript_facts(
@@ -342,15 +373,14 @@ def extract_transcript_facts(
     questions = extract_checklist_questions(checklist)
     q_by_code = {q.code: q for q in questions}
 
-    t_hash = _transcript_fingerprint(segments)
-    q_hash = _questions_fingerprint(questions)
     cache_path = (
-        _cache_file_path(cache_dir, t_hash, q_hash, model)
+        _cache_file_path(cache_dir, _facts_cache_key(segments, meeting_name, checklist), model)
         if (use_cache and cache_dir is not None)
         else None
     )
     if cache_path is not None and cache_path.is_file():
-        return json.loads(cache_path.read_text(encoding="utf-8"))
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        return _revalidate_cached_facts(cached, segments, questions)
 
     if client is None:
         _load_dotenv_if_needed()

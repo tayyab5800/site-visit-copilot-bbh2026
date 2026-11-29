@@ -3,7 +3,9 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +19,7 @@ from server.pipeline.photos import (
     _load_dotenv_if_needed,
     extract_image_slots,
 )
-from server.pipeline.transcript import extract_checklist_questions
+from server.pipeline.transcript import canonical_checklist, extract_checklist_questions
 
 logger = logging.getLogger("pipeline.concepts")
 
@@ -26,6 +28,21 @@ CONCEPT_PROMPT_VERSION = "v2"
 
 # In-memory cache keyed by (fingerprint, model) so PATCH / repeated resolves cost 0 ms and 0 API calls.
 _MEMORY_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+# At most this many new (uncached) concept maps per hour; beyond that the offline heuristic is used.
+FRESH_MAPS_PER_HOUR = 12
+_FRESH_MAP_TIMES: deque[float] = deque()
+_FRESH_MAP_LOCK = threading.Lock()
+
+
+def _take_fresh_map_budget() -> bool:
+    now = time.monotonic()
+    with _FRESH_MAP_LOCK:
+        while _FRESH_MAP_TIMES and now - _FRESH_MAP_TIMES[0] > 3600:
+            _FRESH_MAP_TIMES.popleft()
+        if len(_FRESH_MAP_TIMES) >= FRESH_MAPS_PER_HOUR:
+            return False
+        _FRESH_MAP_TIMES.append(now)
+        return True
 
 
 class _BinaryConceptCodes(BaseModel):
@@ -123,17 +140,35 @@ class _ConceptMapOutput(BaseModel):
 
 
 def checklist_structure_fingerprint(checklist: dict[str, Any]) -> str:
-    """Stable SHA-256 over the checklist's fillable item/part structure (ignoring any runtime results)."""
-    questions = extract_checklist_questions(checklist)
-    slots = extract_image_slots(checklist)
-    payload = {
-        "questions": [
-            (q.code, q.item_id, q.item_type, q.block, q.title, [(o.code, o.part_id, o.text) for o in q.options])
-            for q in questions
-        ],
-        "slots": [(s.code, s.item_id, s.part_id, s.block, s.item_title, s.slot_title) for s in slots],
-    }
-    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
+    """SHA-256 over the whole checklist (minus runtime results): the concept prompt's only input."""
+    blob = json.dumps(canonical_checklist(checklist), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _checklist_ids(checklist: dict[str, Any]) -> set[str]:
+    ids: set[str] = set()
+    for block in checklist.get("blocks", []):
+        for seg in block.get("segments", []):
+            for item in seg.get("items", []):
+                ids.add(str(item.get("id")))
+                ids.update(str(part.get("id")) for part in item.get("parts", []) or [])
+    return ids
+
+
+def _sanitize_cached_map(data: Any, checklist: dict[str, Any]) -> dict[str, Any] | None:
+    """A cached map may only point at ids that exist in this checklist."""
+    if not isinstance(data, dict):
+        return None
+    known = _checklist_ids(checklist)
+
+    def clean(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {str(k): clean(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [v for v in node if isinstance(v, str) and v in known]
+        return node
+
+    return clean(data)
 
 
 def _cache_file_path(cache_dir: Path, fingerprint: str, model: str) -> Path:
@@ -559,8 +594,9 @@ def load_cached_concepts(
     if cache_dir is not None:
         cpath = _cache_file_path(cache_dir, fp, model)
         if cpath.is_file():
-            data = json.loads(cpath.read_text(encoding="utf-8"))
-            _MEMORY_CACHE[mem_key] = data
+            data = _sanitize_cached_map(json.loads(cpath.read_text(encoding="utf-8")), checklist)
+            if data is not None:
+                _MEMORY_CACHE[mem_key] = data
             return data
     return None
 
@@ -583,6 +619,9 @@ def map_checklist_concepts(
             return cached
 
     if not extract_checklist_questions(checklist) and not extract_image_slots(checklist):
+        return heuristic_checklist_concepts(checklist)
+    if not _take_fresh_map_budget():
+        logger.warning("concept map budget used up (%d per hour); using the offline heuristic", FRESH_MAPS_PER_HOUR)
         return heuristic_checklist_concepts(checklist)
 
     try:

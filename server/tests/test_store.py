@@ -141,12 +141,12 @@ def test_tavily_source_lookup_caches_and_attaches_to_risk_flags(
     monkeypatch.setattr(rules_mod, "TAVILY_CACHE_PATH", cache_file)
     monkeypatch.setattr(rules_mod, "_TAVILY_MEM_CACHE", None)
 
-    url1 = rules_mod.lookup_rule_source("meter_cabinet", cache_path=cache_file)
+    url1 = rules_mod.lookup_rule_source("meter_cabinet")
     assert url1 == "https://example.org/vde-ar-n-4100-guide"
     assert len(calls) == 1
 
     # Second call hits cache with zero extra HTTP requests
-    url2 = rules_mod.lookup_rule_source("meter_cabinet", cache_path=cache_file)
+    url2 = rules_mod.lookup_rule_source("meter_cabinet")
     assert url2 == url1
     assert len(calls) == 1
 

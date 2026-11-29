@@ -104,15 +104,12 @@ def _poll_visit(visit_id: str, timeout_s: float = 5.0) -> dict[str, Any]:
     raise AssertionError(f"Visit {visit_id} did not finish within {timeout_s}s")
 
 
-def test_health_and_cors() -> None:
+def test_health_is_public_and_has_no_cors() -> None:
     res = client.get("/health", headers={"Origin": "http://localhost:5173"})
     assert res.status_code == 200
     assert res.json() == {"status": "ok"}
-    assert res.headers.get("access-control-allow-origin") == "http://localhost:5173"
-
-    blocked = client.get("/health", headers={"Origin": "http://example.com"})
-    assert blocked.status_code == 200
-    assert "access-control-allow-origin" not in blocked.headers
+    # The browser reaches the API only through the web app's same-origin proxy, so no CORS headers.
+    assert "access-control-allow-origin" not in res.headers
 
 
 @pytest.mark.skipif(not CHECKLIST_PATH.is_file(), reason="data/reonic/ checklist not present")
@@ -343,11 +340,16 @@ def test_get_sample_visit_runs_cached_pipeline_under_2s_and_supports_patch() -> 
 
 @pytest.mark.skipif(not HAS_REONIC_IMAGES, reason="data/reonic/ images not present")
 def test_get_visit_photo_and_traversal_guard() -> None:
-    sample_photo = next(IMAGES_DIR.glob("*.jpeg")).name
+    sample = client.get("/visits/sample").json()
+    sample_photo = sample["photos"][0]["file"]
     res = client.get(f"/visits/sample/photos/{sample_photo}")
     assert res.status_code == 200
     assert res.headers["content-type"].startswith("image/")
     assert len(res.content) > 0
+
+    # Only the visit's own photos are served, not every image in the folder.
+    other = next(p.name for p in IMAGES_DIR.glob("*.jpeg") if p.name not in {ph["file"] for ph in sample["photos"]})
+    assert client.get(f"/visits/sample/photos/{other}").status_code == 404
 
     missing = client.get("/visits/sample/photos/does_not_exist.jpeg")
     assert missing.status_code == 404

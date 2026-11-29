@@ -454,8 +454,9 @@ export function ChecklistView({
       return (
         <div className="item-signature">
           <span>{item.title}</span>
-          <span className="pill pill-muted">
-            Signature ({signer}) — signed on device
+          <span className="pill pill-warn">
+            Not signed yet · {signer === "Customer" ? "homeowner" : "consultant"} signs in
+            Reonic's app
           </span>
         </div>
       );

@@ -116,7 +116,7 @@ def collect_missing_items(visit_result: dict[str, Any]) -> list[str]:
                         if pid:
                             slot_title_by_id[pid] = str(part.get("title") or item.get("title") or "")
                 res = item.get("result") or {}
-                if res.get("status") in ("filled", "conflict", "needs_human"):
+                if item.get("type") != "Signature" and res.get("status") in ("filled", "conflict", "needs_human"):
                     has_any_non_missing = True
 
     missing_flag_item_ids: list[str] = []

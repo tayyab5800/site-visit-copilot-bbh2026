@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import server.main as server_main
+from server import security
 from server.main import app
 
 client = TestClient(app)
@@ -233,6 +234,8 @@ def test_concurrency_cap_returns_429_when_busy_and_releases_slots(monkeypatch, t
 
 def test_in_memory_visits_capped_at_50(monkeypatch) -> None:
     monkeypatch.setattr(server_main, "MAX_VISITS_IN_MEMORY", 50)
+    # This test is about the memory cap, so the per-minute visit limit is lifted here.
+    monkeypatch.setattr(security.LIMITER, "allow", lambda *args, **kwargs: True)
     with server_main.VISITS_LOCK:
         saved = dict(server_main.VISITS)
         server_main.VISITS.clear()

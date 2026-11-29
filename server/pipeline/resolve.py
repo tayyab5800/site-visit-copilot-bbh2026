@@ -686,6 +686,18 @@ def _resolve_concepts(checklist: dict[str, Any], concept_map: dict[str, Any] | N
     return heuristic_checklist_concepts(checklist)
 
 
+def _signature_result(item: dict[str, Any]) -> dict[str, Any]:
+    """The copilot never captures signatures, so a signature item always waits for a person."""
+    signer = "homeowner" if item.get("signingPersonType") == "Customer" else "consultant"
+    return {
+        "value": None,
+        "status": "needs_human",
+        "confidence": 0.0,
+        "evidence": [],
+        "note": f"Not signed yet: the {signer} signs in Reonic's app before the visit is closed.",
+    }
+
+
 def resolve_visit(
     checklist_template: dict[str, Any],
     photo_results: list[dict[str, Any]],
@@ -710,6 +722,9 @@ def resolve_visit(
         for seg in block.get("segments", []):
             for item in seg.get("items", []):
                 itype = item.get("type")
+                if itype == "Signature":
+                    item["result"] = _signature_result(item)
+                    continue
                 if itype not in FILLABLE_TYPES:
                     item.pop("result", None)
                     continue

@@ -1,5 +1,6 @@
 import argparse
 import base64
+import http.client
 import json
 import logging
 import os
@@ -7,7 +8,6 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
@@ -18,6 +18,8 @@ logger = logging.getLogger("server.store")
 
 FILLABLE_TYPES = {"Radio", "Checkbox", "Freetext", "Image"}
 DEFAULT_CLICKHOUSE_URL = "http://127.0.0.1:8123"
+# Analytics only ever go to a local ClickHouse or a ClickHouse Cloud service, never to another host.
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 TABLE_NAME = "visit_item_results"
 MAX_FALLBACK_ROWS = 5000
 
@@ -44,6 +46,18 @@ def load_clickhouse_config() -> ClickHouseConfig:
     return ClickHouseConfig(url=url, user=user, password=password)
 
 
+def _clickhouse_endpoint(url: str) -> tuple[str, str, int]:
+    """Scheme, host and port from CLICKHOUSE_URL, limited to local or ClickHouse Cloud hosts."""
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if scheme not in ("http", "https") or not host:
+        raise OSError("CLICKHOUSE_URL must be an http(s) URL")
+    if host not in _LOCAL_HOSTS and not (scheme == "https" and host.endswith(".clickhouse.cloud")):
+        raise OSError("CLICKHOUSE_URL must point to localhost or a *.clickhouse.cloud host")
+    return scheme, host, parts.port or (8443 if scheme == "https" else 8123)
+
+
 def _ch_request(
     sql: str,
     *,
@@ -51,16 +65,25 @@ def _ch_request(
     config: ClickHouseConfig | None = None,
 ) -> str:
     cfg = config or load_clickhouse_config()
-    params = urllib.parse.urlencode({"query": sql})
-    req_url = f"{cfg.url}/?{params}"
+    scheme, host, port = _clickhouse_endpoint(cfg.url)
     headers = {"Content-Type": "application/json; charset=utf-8"}
     if cfg.user or cfg.password:
         token = base64.b64encode(f"{cfg.user}:{cfg.password}".encode("utf-8")).decode("ascii")
         headers["Authorization"] = f"Basic {token}"
 
-    req = urllib.request.Request(req_url, data=body or b"", headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=cfg.timeout_s) as resp:
-        return resp.read().decode("utf-8")
+    conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(host, port, timeout=cfg.timeout_s)
+    try:
+        conn.request("POST", "/?" + urllib.parse.urlencode({"query": sql}), body=body or b"", headers=headers)
+        resp = conn.getresponse()
+        payload = resp.read().decode("utf-8")
+    except http.client.HTTPException as exc:
+        raise OSError(f"clickhouse request failed ({type(exc).__name__})") from exc
+    finally:
+        conn.close()
+    if resp.status >= 400:
+        raise OSError(f"clickhouse returned HTTP {resp.status}")
+    return payload
 
 
 def extract_item_rows(visit_result: dict[str, Any]) -> list[dict[str, Any]]:

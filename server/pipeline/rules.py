@@ -1,5 +1,6 @@
 import argparse
 import json
+import time
 import logging
 import os
 import re
@@ -30,17 +31,20 @@ RULE_SOURCE_QUERIES: dict[str, str] = {
 }
 
 _TAVILY_MEM_CACHE: dict[str, str] | None = None
+# Topics whose live lookup just failed are not retried for a while, so an offline venue never slows resolve.
+_TAVILY_RETRY_AFTER_S = 600.0
+_TAVILY_FAILED_UNTIL: dict[str, float] = {}
 
 
-def _load_tavily_cache(cache_path: Path | None = None) -> dict[str, str]:
+def _load_tavily_cache() -> dict[str, str]:
+    """Cached source URLs; the cache always lives at the fixed TAVILY_CACHE_PATH."""
     global _TAVILY_MEM_CACHE
-    target = cache_path or TAVILY_CACHE_PATH
-    if target == TAVILY_CACHE_PATH and _TAVILY_MEM_CACHE is not None:
+    if _TAVILY_MEM_CACHE is not None:
         return _TAVILY_MEM_CACHE
     data: dict[str, str] = {}
-    if target.is_file():
+    if TAVILY_CACHE_PATH.is_file():
         try:
-            raw = json.loads(target.read_text(encoding="utf-8"))
+            raw = json.loads(TAVILY_CACHE_PATH.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 data = {
                     str(k): str(v)
@@ -49,18 +53,15 @@ def _load_tavily_cache(cache_path: Path | None = None) -> dict[str, str]:
                 }
         except (OSError, json.JSONDecodeError):
             data = {}
-    if target == TAVILY_CACHE_PATH:
-        _TAVILY_MEM_CACHE = data
+    _TAVILY_MEM_CACHE = data
     return data
 
 
-def _save_tavily_cache(data: dict[str, str], cache_path: Path | None = None) -> None:
+def _save_tavily_cache(data: dict[str, str]) -> None:
     global _TAVILY_MEM_CACHE
-    target = cache_path or TAVILY_CACHE_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if target == TAVILY_CACHE_PATH:
-        _TAVILY_MEM_CACHE = dict(data)
+    TAVILY_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    TAVILY_CACHE_PATH.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _TAVILY_MEM_CACHE = dict(data)
 
 
 def _fetch_tavily_url(query: str, api_key: str, *, timeout_s: float = 5.0) -> str | None:
@@ -93,16 +94,15 @@ def lookup_rule_source(
     topic: str,
     *,
     allow_live: bool = True,
-    cache_path: Path | None = None,
 ) -> str | None:
     """Return a cached Tavily reference URL for a domain risk rule topic."""
     query = RULE_SOURCE_QUERIES.get(topic)
     if not query:
         return None
-    cache = _load_tavily_cache(cache_path)
+    cache = _load_tavily_cache()
     if topic in cache:
         return cache[topic]
-    if not allow_live:
+    if not allow_live or time.monotonic() < _TAVILY_FAILED_UNTIL.get(topic, 0.0):
         return None
 
     _load_dotenv_if_needed()
@@ -111,23 +111,24 @@ def lookup_rule_source(
         return None
     try:
         url = _fetch_tavily_url(query, api_key)
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-        logger.debug("tavily lookup skipped for %s (%s)", topic, exc)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        _TAVILY_FAILED_UNTIL[topic] = time.monotonic() + _TAVILY_RETRY_AFTER_S
+        logger.debug("tavily lookup skipped for %s (%s)", topic, type(exc).__name__)
         return None
     if url:
         cache[topic] = url
-        _save_tavily_cache(cache, cache_path)
+        _save_tavily_cache(cache)
         logger.info("tavily cached source for %s -> %s", topic, url)
     return url
 
 
-def warm_tavily_sources(*, cache_path: Path | None = None, force: bool = False) -> dict[str, str]:
+def warm_tavily_sources(*, force: bool = False) -> dict[str, str]:
     """Populate the local Tavily source URL cache for all domain risk rule topics."""
     _load_dotenv_if_needed()
     api_key = (os.environ.get("TAVILY_API_KEY") or "").strip()
     if not api_key:
         raise RuntimeError("TAVILY_API_KEY is not set; add it to .env or environment.")
-    cache = {} if force else dict(_load_tavily_cache(cache_path))
+    cache = {} if force else dict(_load_tavily_cache())
     for topic, query in RULE_SOURCE_QUERIES.items():
         if topic in cache and not force:
             continue
@@ -135,7 +136,7 @@ def warm_tavily_sources(*, cache_path: Path | None = None, force: bool = False) 
         if url:
             cache[topic] = url
             logger.info("tavily %s -> %s", topic, url)
-    _save_tavily_cache(cache, cache_path)
+    _save_tavily_cache(cache)
     return cache
 
 # Keyword patterns for Reonic domain rules (matched against photo shows/facts and transcript facts).

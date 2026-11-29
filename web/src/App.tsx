@@ -7,7 +7,7 @@ import type { SmsDraft, SmsSentResult, VisitResult } from "./types";
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, "") ||
-  "http://localhost:8000";
+  "/api";
 
 const POLL_INTERVAL_MS = 1500;
 
@@ -81,6 +81,9 @@ export function App() {
     setErrorMsg(null);
     try {
       const res = await fetch(`${API_BASE}/visits/sample`);
+      if (res.status === 401 || res.status === 503) {
+        throw new Error("no API access: start the API server, then reload this page");
+      }
       if (!res.ok) {
         throw new Error(await readErrorDetail(res));
       }

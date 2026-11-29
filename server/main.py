@@ -2,15 +2,17 @@ import copy
 import json
 import logging
 import re
+import shutil
 import threading
+from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.datastructures import FormData, UploadFile
@@ -26,6 +28,7 @@ from server.pipeline.voice import (
     transcribe_audio_file,
 )
 from server.sms import VonageConfigError, VonageSendError, draft_homeowner_sms, send_vonage_sms
+from server.security import api_token, check_rate, rate_limit, require_api_token
 from server.store import query_most_missed_items, record_visit
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -55,14 +58,56 @@ MAX_VISITS_IN_MEMORY = 50
 _READ_CHUNK_BYTES = 64 * 1024
 _HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}
 
-app = FastAPI(title="Site Visit Copilot API")
+_VISIT_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+SMS_PER_HOUR = 5
+SMS_PER_DAY = 20
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+
+def _delete_upload_dir(visit_id: str) -> None:
+    """Remove data/uploads/<visitId>/ for a visit that left memory (only real upload folders, never symlinks)."""
+    if not _VISIT_ID_RE.match(visit_id):
+        return
+    target = UPLOADS_DIR / visit_id
+    if target.is_symlink() or not target.is_dir() or target.resolve().parent != UPLOADS_DIR.resolve():
+        return
+    shutil.rmtree(target, ignore_errors=True)
+
+
+def _cleanup_orphan_uploads() -> None:
+    """Visits live in memory only, so upload folders left from an earlier process can never be read again."""
+    if not UPLOADS_DIR.is_dir():
+        return
+    removed = 0
+    for child in UPLOADS_DIR.iterdir():
+        if child.is_dir() and not child.is_symlink() and _VISIT_ID_RE.match(child.name):
+            shutil.rmtree(child, ignore_errors=True)
+            removed += 1
+    if removed:
+        logger.info("removed %d upload folders from an earlier run", removed)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _cleanup_orphan_uploads()
+    try:
+        api_token()  # create the local token file now, so the web proxy has it before the first request
+    except (RuntimeError, OSError) as exc:
+        logger.error("api token unavailable: %s", exc)
+    yield
+
+
+# No CORS: the browser reaches the API only through the web app's same-origin proxy, which adds the token.
+app = FastAPI(
+    title="Site Visit Copilot API",
+    lifespan=_lifespan,
+    dependencies=[Depends(require_api_token), Depends(rate_limit("all", 600, 60))],
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    logger.info("rejected invalid request %s %s (%d errors)", request.method, request.url.path, len(exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": "Invalid request."})
 
 
 @app.exception_handler(Exception)
@@ -77,6 +122,8 @@ VISITS_LOCK = threading.Lock()
 _ACTIVE_PIPELINE_RUNS = 0
 _SAMPLE_RECORDED = False
 _PIPELINE_EXECUTOR = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_RUNS, thread_name_prefix="visit-pipeline")
+# One standalone voice transcription at a time (ffmpeg decode + Gradium call).
+_VOICE_SLOT = threading.BoundedSemaphore(1)
 
 
 class ItemPatchRequest(BaseModel):
@@ -301,7 +348,9 @@ def _store_visit_locked(visit_id: str, record: dict[str, Any]) -> None:
             evict_id = next((vid for vid in VISITS if vid != visit_id), None)
         if evict_id is None:
             break
-        VISITS.pop(evict_id, None)
+        evicted = VISITS.pop(evict_id, None)
+        if evicted is not None and evicted.get("state") != "running":
+            _delete_upload_dir(evict_id)
         logger.info("evicted oldest visit %s to stay within %d-visit cap", evict_id, MAX_VISITS_IN_MEMORY)
 
 
@@ -567,13 +616,13 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/analytics/most-missed")
+@app.get("/analytics/most-missed", dependencies=[Depends(rate_limit("analytics", 30, 60))])
 def get_most_missed_items(limit: int = 10) -> dict[str, Any]:
     clamped = max(1, min(limit, 100))
     return query_most_missed_items(limit=clamped)
 
 
-@app.post("/voice/transcribe")
+@app.post("/voice/transcribe", dependencies=[Depends(rate_limit("voice", 10, 60))])
 async def transcribe_voice_note(request: Request) -> dict[str, Any]:
     form = await _parse_multipart_form(request)
     upload = next(
@@ -598,6 +647,8 @@ async def transcribe_voice_note(request: Request) -> dict[str, Any]:
     lang_field = form.get("language")
     language = lang_field.strip() if isinstance(lang_field, str) and lang_field.strip() else DEFAULT_LANGUAGE
 
+    if not _VOICE_SLOT.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="A voice note is already being transcribed; try again shortly.")
     try:
         return await transcribe_audio_bytes_async(
             content,
@@ -614,9 +665,11 @@ async def transcribe_voice_note(request: Request) -> dict[str, Any]:
     except GradiumVoiceError as exc:
         logger.error("voice transcription failed: %s", exc)
         raise HTTPException(status_code=502, detail="Voice transcription failed. Please try again.") from exc
+    finally:
+        _VOICE_SLOT.release()
 
 
-@app.post("/visits")
+@app.post("/visits", dependencies=[Depends(rate_limit("visits", 10, 60))])
 async def create_visit(request: Request) -> Any:
     content_type = request.headers.get("content-type", "").lower()
 
@@ -917,7 +970,7 @@ def get_visit(visit_id: str) -> Any:
     return result
 
 
-@app.patch("/visits/{visit_id}/items/{item_id}")
+@app.patch("/visits/{visit_id}/items/{item_id}", dependencies=[Depends(rate_limit("patch", 120, 60))])
 def patch_visit_item(visit_id: str, item_id: str, body: ItemPatchRequest) -> dict[str, Any]:
     with VISITS_LOCK:
         record = VISITS.get(visit_id)
@@ -948,7 +1001,7 @@ def patch_visit_item(visit_id: str, item_id: str, body: ItemPatchRequest) -> dic
     return result
 
 
-@app.post("/visits/{visit_id}/photos")
+@app.post("/visits/{visit_id}/photos", dependencies=[Depends(rate_limit("photos", 20, 60))])
 async def add_visit_photos(visit_id: str, request: Request) -> dict[str, Any]:
     _check_multipart_content_length(request)
     with VISITS_LOCK:
@@ -1036,8 +1089,10 @@ async def add_visit_photos(visit_id: str, request: Request) -> dict[str, Any]:
     return result
 
 
-@app.post("/visits/{visit_id}/ask")
-def ask_homeowner(visit_id: str, body: AskHomeownerRequest | None = None) -> dict[str, Any]:
+@app.post("/visits/{visit_id}/ask", dependencies=[Depends(rate_limit("ask", 30, 60))])
+def ask_homeowner(
+    visit_id: str, request: Request, body: AskHomeownerRequest | None = None
+) -> dict[str, Any]:
     req = body or AskHomeownerRequest()
     with VISITS_LOCK:
         record = VISITS.get(visit_id)
@@ -1059,6 +1114,9 @@ def ask_homeowner(visit_id: str, body: AskHomeownerRequest | None = None) -> dic
 
     if not req.message or not req.message.strip():
         raise HTTPException(status_code=400, detail="Message text is required to send SMS.")
+    # Each send costs Vonage credit: cap per client per hour and for the whole server per day.
+    check_rate("sms-hour", request.client.host if request.client else "unknown", SMS_PER_HOUR, 3600)
+    check_rate("sms-day", "server", SMS_PER_DAY, 86400)
 
     try:
         sent = send_vonage_sms(req.message)
@@ -1080,28 +1138,36 @@ def ask_homeowner(visit_id: str, body: AskHomeownerRequest | None = None) -> dic
     return response
 
 
+_PHOTO_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".heic": "image/heic",
+}
+# Photos are passive images: never sniffed into another type, never run as a document.
+_PHOTO_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cache-Control": "private, max-age=300",
+}
+
+
 @app.get("/visits/{visit_id}/photos/{file}")
 def get_visit_photo(visit_id: str, file: str) -> FileResponse:
+    """Serve one of this visit's photos, and nothing else from its upload folder."""
     if not _is_safe_segment(visit_id) or not _is_safe_segment(file):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid visit id or photo filename; pass bare names without path separators.",
-        )
-
-    # 1. Serve visit-specific uploads from data/uploads/<visitId>/<file> first.
-    upload_visit_dir = (UPLOADS_DIR / visit_id).resolve()
-    if upload_visit_dir.parent == UPLOADS_DIR.resolve():
-        upload_photo = (upload_visit_dir / file).resolve()
-        if upload_photo.parent == upload_visit_dir and upload_photo.is_file():
-            return FileResponse(upload_photo)
-
-    # 2. Fall back to Reonic's local images directory for sample/demo visits.
-    images_root = IMAGES_DIR.resolve()
-    photo_path = (images_root / file).resolve()
-    if photo_path.parent == images_root and photo_path.is_file():
-        return FileResponse(photo_path)
-
-    raise HTTPException(
-        status_code=404,
-        detail="Photo not found in visit uploads or data/reonic/images/.",
-    )
+        raise HTTPException(status_code=400, detail="Invalid visit id or photo name.")
+    with VISITS_LOCK:
+        record = VISITS.get(visit_id)
+        photo_paths = [Path(p) for p in (record or {}).get("photo_paths") or []]
+    match = next((p for p in photo_paths if p.name == file), None)
+    if match is None:
+        raise HTTPException(status_code=404, detail="Photo not found.")
+    resolved = match.resolve()
+    allowed_dirs = {(UPLOADS_DIR / visit_id).resolve(), IMAGES_DIR.resolve()}
+    media_type = _PHOTO_MEDIA_TYPES.get(resolved.suffix.lower())
+    if resolved.parent not in allowed_dirs or media_type is None or not resolved.is_file():
+        raise HTTPException(status_code=404, detail="Photo not found.")
+    return FileResponse(resolved, media_type=media_type, headers=_PHOTO_HEADERS)
