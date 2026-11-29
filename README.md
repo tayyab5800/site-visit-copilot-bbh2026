@@ -5,7 +5,18 @@ photos, the Meeting AI transcript and an optional voice note. Every answer carri
 or the photo). It flags conflicts, risks and what is still missing, and it tells each downstream team whether
 it can start.
 
-**Demo video (2 min):** https://drive.google.com/drive/folders/14Y1_Auf7aIq4OV1GzOi67LyzyGdRqkFe?usp=sharing
+[![Site Visit Copilot: watch the 2-minute demo on Google Drive](media/demo-thumbnail.jpg)](https://drive.google.com/file/d/1yeGDrkYFM_TQesIDFiEXMJiNmOM75onf/view?usp=sharing)
+
+**Demo video (2 min):** click the image above or open it on
+[Google Drive](https://drive.google.com/file/d/1yeGDrkYFM_TQesIDFiEXMJiNmOM75onf/view?usp=sharing).
+
+| For the jury | Where |
+|---|---|
+| Full source code | `server/` (FastAPI backend and pipeline), `web/` (React app), `Dockerfile`, `docker-compose.yml` |
+| Setup and installation | [Installation](#installation), [Run with Docker](#run-with-docker-one-command) |
+| APIs, frameworks and tools | [Partner services](#partner-services), [Frameworks and tools](#frameworks-and-tools), [HTTP API](#http-api) |
+| Technical documentation | [Architecture](#architecture), [How it works](#how-it-works), [Security](#security) |
+| Our test data and results | [Test data](#test-data), [Accuracy and tests](#accuracy-and-tests) |
 
 ## Problem
 
@@ -64,6 +75,41 @@ flowchart LR
 - **Frontend:** React 19, TypeScript, Vite 6, plain CSS in Reonic's look (Inter, white canvas, blue accents).
   The Vite dev server proxies `/api` to the backend, so the browser only talks to one origin.
 
+## How it works
+
+A visit runs in a background thread (at most two at a time). The web app polls `GET /visits/{id}`, which
+answers `202` until the result is ready.
+
+1. **Intake.** `POST /visits` takes one multipart upload: `checklist` (JSON in Reonic's checklist format),
+   `transcript` (Meeting AI JSON), up to 30 `photos` (JPEG, PNG, WebP or HEIC, type checked from the file
+   bytes, 15 MB each) and an optional `audio` voice note (25 MB).
+2. **Voice note.** ffmpeg converts the audio to 24 kHz mono PCM and Gradium speech-to-text (WebSocket)
+   returns the text. Its segments are added to the transcript, so voice-note answers are grounded the same way.
+3. **Concept map.** Gemini maps each checklist item once to the concepts the rules need (meter cabinet, roof
+   covering, heritage protection, desired start, ...). The map is cached per checklist, so the rules do not
+   depend on the example checklist's item ids.
+4. **Photo triage.** Gemini looks at each photo together with the checklist's photo slots and returns the slot
+   it fills, its quality (`ok`, `blurry`, `glare`, `finger`, `dark`) and what it shows.
+5. **Transcript facts.** Gemini answers the checklist items with structured output. Every answer must cite
+   transcript segments with an exact quote; the server looks for each quote in the cited segment and drops
+   the answer if the quote is not there word for word.
+6. **Resolve and rules.** Photo and transcript evidence are merged per item: filled, conflict, missing or
+   needs a person. Reonic's domain rules then raise flags (see Solution), and each risk flag links one
+   technical source found with Tavily search.
+7. **Handoff.** For each team (Planning, Offer, Grid registration, Install crew, Homeowner) the items and flags
+   it depends on decide ready, warning or blocked. The offer tab suggests extra components.
+8. **Corrections.** `PATCH /visits/{id}/items/{itemId}` stores the installer's answer and recomputes flags,
+   team readiness and the SMS draft.
+9. **Homeowner SMS.** The draft asks for the missing items and photo retakes (at most 320 characters).
+   Approving stores the exact text and returns a single-use approval id (valid 10 minutes); sending delivers
+   exactly that text with Vonage's SMS API. Caps: 5 per hour per client, 3 per hour per visit, 20 per day.
+10. **Analytics.** Each finished visit writes one row per item result to ClickHouse (table
+    `visit_item_results`, MergeTree) over its HTTP interface; "most missed items" is a query across visits.
+    Without ClickHouse the same numbers come from memory.
+11. **Caching.** Gemini and Tavily results are cached in `data/.cache/` under a key built from all inputs
+    (model, prompt, file bytes). Cached transcript facts are signed by the server and checked again on read.
+    A repeat run of the same visit takes about 0.03 s.
+
 ## Partner services
 
 | Partner | What we use it for | Where |
@@ -74,6 +120,39 @@ flowchart LR
 | Tavily | Technical sources linked on risk flags (for example the meter cabinet rule) | `server/pipeline/rules.py` |
 | ClickHouse | Analytics: one row per item result per visit, "most missed items" across visits | `server/store.py` |
 | Aikido | Security scanning of the repository; every code finding fixed, last scan 0 open findings | see Security |
+
+## Frameworks and tools
+
+| Layer | What we use |
+|---|---|
+| Backend | Python 3.12, FastAPI (Starlette, Pydantic v2), Uvicorn, python-multipart, Google's `google-genai` SDK, `websockets` (Gradium), Python's `urllib` and `http.client` for Vonage, Tavily and ClickHouse (no extra SDKs), ffmpeg for audio |
+| Frontend | React 19, TypeScript 5, Vite 6 with `@vitejs/plugin-react`, plain CSS, Inter font from Google Fonts |
+| Data | ClickHouse 26.11 (HTTP interface, MergeTree table); caches as JSON files on disk |
+| Packaging | uv with a lockfile (`server/uv.lock`), npm, Docker, Docker Compose, nginx (unprivileged image) |
+| Testing | pytest; our eval and end-to-end runners in `server/eval/` |
+| Building the project | Google Antigravity and Claude Code as coding agents; HyperFrames and Kokoro text-to-speech for the demo video |
+
+## HTTP API
+
+Every route except `/health` and `/auth/login` needs the session cookie (browser) or
+`Authorization: Bearer <token>` (scripts; the token is `APP_API_TOKEN` or `data/.secrets/api_token`). All routes
+share a limit of 600 requests per minute per client; the last column shows tighter limits per minute.
+
+| Method | Path | What it does | Limit |
+|---|---|---|---|
+| GET | `/health` | Liveness check | |
+| POST | `/auth/login` | `{"password": "..."}`; sets the session cookie | 5 |
+| POST | `/auth/logout` | Ends the session | |
+| GET | `/auth/session` | `{"signedIn": true}` while the session is valid | |
+| GET | `/visits/sample` | Reonic's demo visit (needs `data/reonic/`) | |
+| POST | `/visits` | Multipart `checklist`, `transcript`, `photos`, optional `audio`; returns `202` and a `visitId` | 10 |
+| GET | `/visits/{id}` | `202` while running, then the result: answers with evidence, flags, team handoff | |
+| PATCH | `/visits/{id}/items/{itemId}` | `{"value": ..., "note": "..."}`; installer correction, recomputes the result | 120 |
+| POST | `/visits/{id}/photos` | Adds photos (for example a retake); triages only the new ones and recomputes | 20 |
+| GET | `/visits/{id}/photos/{file}` | One of this visit's photos, with `nosniff` and a sandbox CSP | |
+| POST | `/visits/{id}/ask` | `{"action": "draft"}` returns the SMS draft; `"approve"` with `message` returns an `approvalId`; `"send"` with `approvalId` sends it with Vonage | 30 |
+| POST | `/voice/transcribe` | Multipart `audio` (optional `language`); Gradium transcript, one at a time | 10 |
+| GET | `/analytics/most-missed?limit=10` | Most-missed checklist items across visits | 30 |
 
 ## Accuracy and tests
 
@@ -89,11 +168,38 @@ flowchart LR
 these numbers measure grounding and rules on realistic data, not every possible field. Speed: a fresh visit
 with a 29-minute conversation and 9 photos takes about 95 s; repeat runs come from the cache.
 
+## Test data
+
+`data/testcases/unseen-2/` is the part of our unseen test set that is entirely our own, published so you can
+rerun it:
+
+| Path | Content |
+|---|---|
+| `photos/` | 24 site photos made with Gemini's image model from our text prompts (meter cabinets, service fuse boxes, roofs, heating rooms, heat pump spots), some with glare or blur on purpose |
+| `audio/` | 4 installer voice notes, 2 English and 2 German, spoken with Gradium text-to-speech |
+| `checklist.custom.json` | An original checklist in Reonic's format, built by `server/eval/second_checklist.py` |
+| `transcripts/`, `visits/` | 2 complete visits on that checklist (English, German): the conversation plus a manifest with its photos and answer key |
+
+Run both visits through the real API (it starts the app on a free local port; needs `GEMINI_API_KEY`):
+
+```bash
+uv run --project server python -m server.eval.e2e --dir data/testcases/unseen-2
+```
+
+It compares each result with the answer key and writes `report.md` next to the set. Our run: 36/36 keyed
+answers, 6/6 photos in the right slot and judged right. Stop any other API of this project first: each start
+clears old upload folders in `data/`. To try a visit by hand, start a new visit in the app and upload its
+three photos, its transcript and, under "Advanced", `checklist.custom.json`. The other six visits of the set
+answer Reonic's example checklist, so they stay local with Reonic's data pack.
+
 ## Security
 
-Aikido scans the repository; every code finding was fixed and the last scan shows 0 open findings. Three
-non-code findings are ignored with a stated reason (a GitHub Enterprise-only setting, a made-up test string in
-an old commit, signatures being captured in Reonic's own app).
+Aikido scans the repository; every code finding was fixed. The last scan (29 Nov 2026, after the Docker files
+were added) shows 0 open issues. Three non-code findings are ignored with a stated reason (a GitHub
+Enterprise-only setting, a made-up test string in an old commit, signatures being captured in Reonic's own
+app).
+
+![Aikido feed after the last scan: 0 grouped issues](media/aikido-0-issues.jpg)
 
 - Installer sign-in with an HttpOnly, SameSite=Strict session cookie; scripts use a separate bearer token.
 - Rate limits on every route, one voice note at a time, SMS caps per hour, per visit and per day.
@@ -162,19 +268,21 @@ Run either Docker or the local API at one time, not both: each clears old upload
 starts.
 
 **Data.** Reonic's data pack (example checklist, transcripts, photos, demo visit) is not part of this
-repository. Put it in `data/reonic/` to get the sample visit. Without it, start a new visit and upload your
-own photos, a transcript JSON and a checklist JSON (under "Advanced").
+repository. Put it in `data/reonic/` to get the sample visit. Without it, use our test set (see
+[Test data](#test-data)) or upload your own photos, a transcript JSON and a checklist JSON (under "Advanced").
 
 ## Tests and evaluation
 
 ```bash
 uv run --project server pytest -c server/pyproject.toml
 uv run --project server python -m server.eval
-uv run --project server python -m server.eval.e2e
+uv run --project server python -m server.eval.e2e --dir data/testcases/unseen-2
 ```
 
-Tests that need Reonic's data skip when `data/reonic/` is missing. The eval and the end-to-end run read the
-test sets in `data/reonic/testcases/`, which stay local; the generators that built them are in `server/eval/`.
+Tests that need Reonic's data skip when `data/reonic/` is missing. `server.eval` (the 112 keyed answers) reads
+test sets built on Reonic's checklist and transcript, so it needs Reonic's data pack in `data/reonic/`; the
+generators that built them are in `server/eval/`. The end-to-end run works on our published set; without
+`--dir` it reads the full local set in `data/reonic/testcases/unseen-2/`.
 
 ## Project structure
 
@@ -183,8 +291,11 @@ server/            FastAPI app (main.py), security, SMS, ClickHouse store
 server/pipeline/   photo triage, transcript facts, concept map, resolve + rules, handoff, voice
 server/eval/       test-set generators, eval and end-to-end runner
 server/tests/      pytest suite
-web/               React + Vite workspace in Reonic's layout
-data/              local only: Reonic's data pack, caches, generated secrets (git-ignored)
+web/               React + Vite workspace in Reonic's layout; nginx.conf for the Docker image
+data/testcases/    our published test set (photos, voice notes, checklist, visits)
+data/              everything else is local only: Reonic's data pack, caches, generated secrets
+media/             images used in this README
+Dockerfile         API image; docker-compose.yml runs api, web and ClickHouse
 ```
 
 ## Known limits

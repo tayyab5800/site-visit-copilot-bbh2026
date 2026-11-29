@@ -1,0 +1,508 @@
+{
+  "name": "Residential Energy Upgrade Survey (Custom v1)",
+  "type": "h360Offer",
+  "blocks": [
+    {
+      "name": "Solar & Roof Assessment",
+      "textColor": "#ffffff",
+      "backgroundColor": "#1e3a5f",
+      "segments": [
+        {
+          "name": "Customer Goals & Schedule",
+          "textColor": "#0f172a",
+          "backgroundColor": "#e2e8f0",
+          "items": [
+            {
+              "id": "ec98b8ca-7b5a-5980-b687-aa91340666e1",
+              "type": "Title",
+              "title": "Project Overview"
+            },
+            {
+              "id": "a0a9e6e0-45db-59c5-bc69-cc277130a7f7",
+              "type": "Description",
+              "title": "Survey notes",
+              "description": "Capture customer preferences, building envelope details, electrical readiness, and heat pump constraints."
+            },
+            {
+              "id": "03c4292a-e4f3-5d0e-84d5-b570fde681a4",
+              "type": "Radio",
+              "title": "Target solar capacity",
+              "description": "Desired PV array output in kWp.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "678243b3-1fef-5c81-bc62-469c3d0fb72b",
+                  "text": "Under 6 kWp"
+                },
+                {
+                  "id": "5f0ac7c6-db0b-5f00-a705-9120a4318dbb",
+                  "text": "6-10 kWp"
+                },
+                {
+                  "id": "9d01547f-efc5-5885-ae84-4c583c08b32a",
+                  "text": "10-15 kWp"
+                },
+                {
+                  "id": "4a642b05-2885-5045-b22a-c911b9012493",
+                  "text": "Maximum roof coverage"
+                }
+              ]
+            },
+            {
+              "id": "020c789c-22fe-5825-a8ff-63e50e6c1f85",
+              "type": "Radio",
+              "title": "Home energy management controller",
+              "description": "Whether the customer wants smart load/PV management.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "c6911b00-7779-51a5-8539-039bb35e4615",
+                  "text": "Wanted"
+                },
+                {
+                  "id": "2f281d66-27b9-5070-ad02-1c15a2f853a3",
+                  "text": "Not wanted"
+                }
+              ]
+            },
+            {
+              "id": "94d0a547-1c75-54ac-a70f-cadca91ae5f8",
+              "type": "Radio",
+              "title": "Preferred installation window",
+              "description": "Target implementation timeframe.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "5f0d6004-47d2-5a36-99d3-4b265170924c",
+                  "text": "Immediately"
+                },
+                {
+                  "id": "16195789-dba9-5cdf-98ad-569827423694",
+                  "text": "Within 3 months"
+                },
+                {
+                  "id": "ef2a3202-9124-5703-8027-066b834a9f9a",
+                  "text": "In 4-6 months"
+                },
+                {
+                  "id": "d82447d0-3b54-5bf4-8fe1-414a607ad6d4",
+                  "text": "More than 6 months"
+                }
+              ]
+            },
+            {
+              "id": "d1155c37-1cee-5ce5-bc6e-4e216e365a2c",
+              "type": "Radio",
+              "title": "Other installer quotes already collected?",
+              "description": "Whether the homeowner already holds a competing quote.",
+              "required": false,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "25282a0e-5566-51ac-aecb-d7965a4eca70",
+                  "text": "Yes"
+                },
+                {
+                  "id": "d2e5256f-588b-5799-b112-7b547f7f21c3",
+                  "text": "No"
+                }
+              ]
+            },
+            {
+              "id": "db8197f4-5164-58b6-9b52-f52b48fcb896",
+              "type": "Freetext",
+              "title": "Special homeowner requests",
+              "description": "Battery, backup power, wallbox, or tariff constraints.",
+              "required": false,
+              "rows": 3,
+              "isSingleLine": false
+            }
+          ]
+        },
+        {
+          "name": "Building Envelope & Roof",
+          "textColor": "#0f172a",
+          "backgroundColor": "#e2e8f0",
+          "items": [
+            {
+              "id": "eb3b2796-0fae-5577-ba79-ce8a2f1606ca",
+              "type": "Radio",
+              "title": "Historic monument / preservation status",
+              "description": "Whether monument protection applies to the property.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "e14951d4-6d5f-5022-beb4-5e2d48dcc96e",
+                  "text": "Yes"
+                },
+                {
+                  "id": "77c61abe-39c8-527e-9a78-218a75a411e5",
+                  "text": "No"
+                }
+              ]
+            },
+            {
+              "id": "53c4f30d-021b-5456-9b03-75000930caf4",
+              "type": "Radio",
+              "title": "Facade scaffolding feasibility",
+              "description": "Can standard facade scaffolding be erected along eaves?",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "745c0504-1cc7-54e3-869e-d168af7e150e",
+                  "text": "Possible"
+                },
+                {
+                  "id": "070b94b6-90cb-505f-81e4-bb2f53bf2fd7",
+                  "text": "Not possible"
+                }
+              ]
+            },
+            {
+              "id": "0a3f7c67-b612-59b5-a9ff-c4dc86bef8f5",
+              "type": "Radio",
+              "title": "Roof covering profile",
+              "description": "Main roof tile or cladding profile.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "dee8c01c-f6ce-5fc9-945a-02c32718bf4c",
+                  "text": "Beaver tail clay"
+                },
+                {
+                  "id": "18fe8b53-e33d-52b1-997b-61011377f1d3",
+                  "text": "Flat interlocking tile"
+                },
+                {
+                  "id": "00b44583-c4ed-5feb-98d2-a4613cc5648d",
+                  "text": "Pantile"
+                },
+                {
+                  "id": "5d660977-ed39-50e6-a8bb-38892b5bcf8e",
+                  "text": "Frankfurt concrete pan"
+                },
+                {
+                  "id": "93bdcf2d-4140-5ef1-a016-d27c879151df",
+                  "text": "Other / corrugated"
+                }
+              ]
+            },
+            {
+              "id": "0ef27653-499f-5257-8424-a0a649c6c689",
+              "type": "Freetext",
+              "title": "Measured roof inclination",
+              "description": "Roof pitch in degrees.",
+              "required": true,
+              "rows": 1,
+              "isSingleLine": true
+            },
+            {
+              "id": "4fb9ee1e-e9e5-537e-bd8f-000ae7fa676e",
+              "type": "Image",
+              "title": "Roof & facade survey photos",
+              "description": "Photos of target slopes, excluded annexes, tile close-up, and eaves ground.",
+              "parts": [
+                {
+                  "id": "393e906d-a174-5811-be8b-86970540c542",
+                  "title": "Target PV roof slope",
+                  "description": "Main roof area planned for solar modules.",
+                  "required": true,
+                  "maxAttachments": 5,
+                  "allowedAttachmentType": "Image"
+                },
+                {
+                  "id": "742d9822-38ab-5609-bea0-b0a5277d0f4b",
+                  "title": "Excluded annex or damaged roof",
+                  "description": "Roof areas not to be covered with modules.",
+                  "required": false,
+                  "maxAttachments": 5,
+                  "allowedAttachmentType": "Image"
+                },
+                {
+                  "id": "6aeaef48-bde6-581f-a95e-25a0466db5af",
+                  "title": "Close-up tile profile",
+                  "description": "Close-up showing exact roof tile geometry.",
+                  "required": true,
+                  "maxAttachments": 3,
+                  "allowedAttachmentType": "Image"
+                },
+                {
+                  "id": "1f7e55f3-1850-5590-8752-a1baa475a984",
+                  "title": "Scaffolding ground access",
+                  "description": "Ground strip along the eaves where scaffolding stands.",
+                  "required": true,
+                  "maxAttachments": 4,
+                  "allowedAttachmentType": "Image"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Electrical & Grid Readiness",
+      "textColor": "#ffffff",
+      "backgroundColor": "#5b21b6",
+      "segments": [
+        {
+          "name": "Distribution Panel & Existing Generation",
+          "textColor": "#0f172a",
+          "backgroundColor": "#ede9fe",
+          "items": [
+            {
+              "id": "15e77c61-82e3-57a6-ae2f-97d43b7080e8",
+              "type": "Radio",
+              "title": "Does the main electrical distribution panel need upgrading?",
+              "description": "Whether the existing meter/distribution cabinet must be replaced.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "5a5970f1-1328-5ae6-8e0d-45d6ec230f74",
+                  "text": "Yes"
+                },
+                {
+                  "id": "db88dad9-0d18-54e6-b536-290f892defb9",
+                  "text": "No"
+                },
+                {
+                  "id": "16f5fd1e-77aa-5dcc-9254-ec48726261e6",
+                  "text": "Not sure"
+                }
+              ]
+            },
+            {
+              "id": "862cdb9f-0412-5cfe-a91d-9aabe5b2fa8e",
+              "type": "Radio",
+              "title": "Current solar generation on site",
+              "description": "Existing rooftop PV or balcony solar unit.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "a136e8fb-3ecc-56c4-a532-1a8f798d0e5a",
+                  "text": "Yes"
+                },
+                {
+                  "id": "318e4164-222c-5886-81dd-85e3ecae7792",
+                  "text": "No"
+                }
+              ]
+            },
+            {
+              "id": "0bbe7404-3207-5cb3-a8fa-aad0effe30f4",
+              "type": "Freetext",
+              "title": "Existing solar array specification",
+              "description": "Capacity, inverter, and commissioning year if present.",
+              "required": false,
+              "rows": 2,
+              "isSingleLine": false,
+              "conditionalAction": {
+                "action": "show",
+                "condition": {
+                  "type": "partFilled",
+                  "filled": true,
+                  "itemId": "862cdb9f-0412-5cfe-a91d-9aabe5b2fa8e",
+                  "partId": "a136e8fb-3ecc-56c4-a532-1a8f798d0e5a"
+                }
+              }
+            },
+            {
+              "id": "c48d545e-644a-5961-8033-10006c84ad7d",
+              "type": "Radio",
+              "title": "Grid fee reduction (§ 14a EnWG)",
+              "description": "Selected § 14a EnWG tariff module.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "652f00e0-adf8-5ea5-b239-aa7e84e35f94",
+                  "text": "Module 1 (flat rebate)"
+                },
+                {
+                  "id": "4d172780-7a86-5699-8fcc-9340d75e1e0e",
+                  "text": "Module 2 (separate meter)"
+                }
+              ]
+            },
+            {
+              "id": "e9f4875a-18c4-56dc-99d3-a5cb24946747",
+              "type": "Freetext",
+              "title": "Primary electricity meter serial",
+              "description": "Meter number printed on main meter.",
+              "required": true,
+              "rows": 1,
+              "isSingleLine": true
+            },
+            {
+              "id": "73e24de6-db18-5c9f-8ff4-867b80329b24",
+              "type": "Image",
+              "title": "Electrical panel photos",
+              "description": "Open distribution panel, service fuse box, and meter reading.",
+              "parts": [
+                {
+                  "id": "d9dadff4-cc5e-56d6-8bfb-50a41b30cda7",
+                  "title": "Open main meter cabinet",
+                  "description": "Door open showing meters and breakers.",
+                  "required": true,
+                  "maxAttachments": 3,
+                  "allowedAttachmentType": "Image"
+                },
+                {
+                  "id": "1f742db0-beb3-5667-b0e1-2d234352616e",
+                  "title": "House service fuse box (HAK)",
+                  "description": "Main service connection box and fuse rating.",
+                  "required": true,
+                  "maxAttachments": 2,
+                  "allowedAttachmentType": "Image"
+                },
+                {
+                  "id": "24ed7577-4a9b-5e29-b110-902d80d5ddd6",
+                  "title": "Electricity meter 1.8.0 readout",
+                  "description": "Clear photo of serial number and 1.8.0 kWh reading.",
+                  "required": true,
+                  "maxAttachments": 2,
+                  "allowedAttachmentType": "Image"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Heat Pump Planning",
+      "textColor": "#ffffff",
+      "backgroundColor": "#0f766e",
+      "segments": [
+        {
+          "name": "Thermal System & Access",
+          "textColor": "#0f172a",
+          "backgroundColor": "#ccfbf1",
+          "items": [
+            {
+              "id": "857d3a2d-2092-5923-8ebe-63d6398b851f",
+              "type": "Checkbox",
+              "title": "Domestic hot water preparation",
+              "description": "Select all current hot water generation methods.",
+              "parts": [
+                {
+                  "id": "ca30a95e-4c1f-50c7-9a27-9cc425f3f4e9",
+                  "text": "Central hot water cylinder",
+                  "required": false
+                },
+                {
+                  "id": "f016411b-524e-5c42-9567-58edb9b2fd1e",
+                  "text": "Electric instantaneous heater",
+                  "required": false
+                }
+              ]
+            },
+            {
+              "id": "1a6b7e18-6ba3-5d51-96e2-657be045eac4",
+              "type": "Radio",
+              "title": "Existing solar thermal collectors",
+              "description": "Whether solar thermal panels are currently installed.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "5227c532-7535-528c-accb-8b8f4e62731d",
+                  "text": "Yes"
+                },
+                {
+                  "id": "ed40f8d2-ef41-5892-9a0a-ed3c916409f1",
+                  "text": "No"
+                }
+              ]
+            },
+            {
+              "id": "47475384-f563-57d1-8167-cb270343ddeb",
+              "type": "Radio",
+              "title": "Clearance to nearest neighbour property",
+              "description": "Distance from planned outdoor heat pump to nearest neighbour.",
+              "required": true,
+              "isDropdown": false,
+              "parts": [
+                {
+                  "id": "0f551e2e-63f1-5138-bb75-f58273490f0b",
+                  "text": "Over 20 m"
+                },
+                {
+                  "id": "33ce1493-2060-5647-baf9-f7663e32989a",
+                  "text": "10-20 m"
+                },
+                {
+                  "id": "2bf53bd3-efe4-518d-a435-c5c900c880ad",
+                  "text": "5-10 m"
+                },
+                {
+                  "id": "224d2bc9-b3f8-5f23-a00c-8f8de98353f5",
+                  "text": "Under 5 m"
+                }
+              ]
+            },
+            {
+              "id": "9d6b0737-ec54-52f6-a111-0cbbcfedac57",
+              "type": "Freetext",
+              "title": "Tightest corridor and stair dimensions to utility room",
+              "description": "Minimum width and ceiling/headroom clearance along transport route.",
+              "required": true,
+              "rows": 2,
+              "isSingleLine": false
+            },
+            {
+              "id": "3521aef0-9c8d-5c99-bb3e-5d09c8e931da",
+              "type": "Freetext",
+              "title": "Boiler room remarks",
+              "description": "Ceiling height, existing boiler age, oil tank removal, etc.",
+              "required": false,
+              "rows": 2,
+              "isSingleLine": false
+            },
+            {
+              "id": "589e0791-ff1e-5d5e-b8a1-3f1418348bbc",
+              "type": "Image",
+              "title": "Heating & outdoor unit photos",
+              "description": "Current heating room and planned outdoor unit site.",
+              "parts": [
+                {
+                  "id": "6561db32-0fdb-5529-8eec-315a957cd787",
+                  "title": "Existing boiler / heating room",
+                  "description": "Current boiler, hot water cylinder, and indoor unit space.",
+                  "required": true,
+                  "maxAttachments": 4,
+                  "allowedAttachmentType": "Image"
+                },
+                {
+                  "id": "ec5b2e3c-eff2-5a6a-9d74-15f3bb34247e",
+                  "title": "Planned outdoor heat pump position",
+                  "description": "Exterior spot showing surroundings and neighbour distance.",
+                  "required": true,
+                  "maxAttachments": 4,
+                  "allowedAttachmentType": "Image"
+                }
+              ]
+            },
+            {
+              "id": "fbd0b8b9-7151-5fd5-8a74-b421430d12f9",
+              "type": "Signature",
+              "title": "Homeowner site-visit confirmation",
+              "description": "Signed on device at visit conclusion.",
+              "required": true,
+              "locksSegment": true,
+              "signingPersonType": "Customer"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

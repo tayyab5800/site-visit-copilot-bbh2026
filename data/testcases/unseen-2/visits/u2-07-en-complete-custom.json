@@ -1,0 +1,219 @@
+{
+  "id": "u2-07-en-complete-custom",
+  "label": "EN Custom-v1 COMPLETE (0 missing, 0 risks -> 5/5 ready)",
+  "language": "en",
+  "checklist_kind": "custom-v1",
+  "checklist_path": "data/testcases/unseen-2/checklist.custom.json",
+  "complete": true,
+  "transcript_path": "data/testcases/unseen-2/transcripts/u2-07-en-complete-custom.json",
+  "audio_path": null,
+  "audio_duration_seconds": null,
+  "voice_expected_item_ids": [],
+  "photos": [
+    {
+      "path": "data/testcases/unseen-2/photos/u2_07_meter_180_clean.jpeg",
+      "filename": "u2_07_meter_180_clean.jpeg",
+      "description": "Crisp legible digital electricity meter 1.8.0 display showing 014822 kWh and serial",
+      "expected_slots": [
+        "24ed7577-4a9b-5e29-b110-902d80d5ddd6"
+      ],
+      "expected_quality": "ok"
+    },
+    {
+      "path": "data/testcases/unseen-2/photos/u2_07_hak_63a_clean.jpeg",
+      "filename": "u2_07_hak_63a_clean.jpeg",
+      "description": "Open clean house service connection box (HAK) labelled 3 x 63 A",
+      "expected_slots": [
+        "1f742db0-beb3-5667-b0e1-2d234352616e"
+      ],
+      "expected_quality": "ok"
+    },
+    {
+      "path": "data/testcases/unseen-2/photos/u2_07_roof_slope_clean.jpeg",
+      "filename": "u2_07_roof_slope_clean.jpeg",
+      "description": "Unobstructed south-facing dark grey Frankfurt pan tile roof slope with zero shading",
+      "expected_slots": [
+        "393e906d-a174-5811-be8b-86970540c542"
+      ],
+      "expected_quality": "ok"
+    }
+  ],
+  "extra_bundle_photos": [
+    {
+      "path": "data/testcases/unseen-2/photos/u2_08_cabinet_modern_clean.jpeg",
+      "filename": "u2_08_cabinet_modern_clean.jpeg",
+      "description": "Open modern white DIN-rail meter cabinet with digital meter and spare meter bay",
+      "expected_slots": [
+        "d9dadff4-cc5e-56d6-8bfb-50a41b30cda7"
+      ],
+      "expected_quality": "ok"
+    },
+    {
+      "path": "data/testcases/unseen-2/photos/u2_08_tile_frankfurt_clean.jpeg",
+      "filename": "u2_08_tile_frankfurt_clean.jpeg",
+      "description": "Macro close-up filling the frame with intact dark-grey concrete Frankfurt pan roof tiles",
+      "expected_slots": [
+        "6aeaef48-bde6-581f-a95e-25a0466db5af"
+      ],
+      "expected_quality": "ok"
+    },
+    {
+      "path": "data/testcases/unseen-2/photos/u2_08_boiler_tank_clean.jpeg",
+      "filename": "u2_08_boiler_tank_clean.jpeg",
+      "description": "Bright modern basement utility room with gas condensing boiler and tall 300L hot water cylinder",
+      "expected_slots": [
+        "6561db32-0fdb-5529-8eec-315a957cd787"
+      ],
+      "expected_quality": "ok"
+    },
+    {
+      "path": "data/testcases/unseen-2/photos/u2_03_scaffolding_clean.jpeg",
+      "filename": "u2_03_scaffolding_clean.jpeg",
+      "description": "Wide level paved walkway and open lawn along plain modern stucco house wall for scaffolding",
+      "expected_slots": [
+        "1f7e55f3-1850-5590-8752-a1baa475a984"
+      ],
+      "expected_quality": "ok"
+    },
+    {
+      "path": "data/testcases/unseen-2/photos/u2_06_outdoor_wide_clean.jpeg",
+      "filename": "u2_06_outdoor_wide_clean.jpeg",
+      "description": "Open spacious sunlit back garden lawn beside white stucco exterior wall with distant trees >25m",
+      "expected_slots": [
+        "ec5b2e3c-eff2-5a6a-9d74-15f3bb34247e"
+      ],
+      "expected_quality": "ok"
+    }
+  ],
+  "expected_items": {
+    "03c4292a-e4f3-5d0e-84d5-b570fde681a4": {
+      "status": "filled",
+      "part_id": "9d01547f-efc5-5885-ae84-4c583c08b32a",
+      "title": "Target solar capacity",
+      "expected_label": "10-15 kWp"
+    },
+    "020c789c-22fe-5825-a8ff-63e50e6c1f85": {
+      "status": "filled",
+      "part_id": "c6911b00-7779-51a5-8539-039bb35e4615",
+      "title": "Home energy management controller",
+      "expected_label": "Wanted"
+    },
+    "94d0a547-1c75-54ac-a70f-cadca91ae5f8": {
+      "status": "filled",
+      "part_id": "16195789-dba9-5cdf-98ad-569827423694",
+      "title": "Preferred installation window",
+      "expected_label": "Within 3 months"
+    },
+    "d1155c37-1cee-5ce5-bc6e-4e216e365a2c": {
+      "status": "filled",
+      "part_id": "d2e5256f-588b-5799-b112-7b547f7f21c3",
+      "title": "Other installer quotes already collected?",
+      "expected_label": "No"
+    },
+    "db8197f4-5164-58b6-9b52-f52b48fcb896": {
+      "status": "filled",
+      "keywords": [
+        "wallbox"
+      ],
+      "title": "Special homeowner requests",
+      "expected_label": "Empty conduit for future wallbox; skip battery for now"
+    },
+    "eb3b2796-0fae-5577-ba79-ce8a2f1606ca": {
+      "status": "filled",
+      "part_id": "77c61abe-39c8-527e-9a78-218a75a411e5",
+      "title": "Historic monument / preservation status",
+      "expected_label": "No"
+    },
+    "53c4f30d-021b-5456-9b03-75000930caf4": {
+      "status": "filled",
+      "part_id": "745c0504-1cc7-54e3-869e-d168af7e150e",
+      "title": "Facade scaffolding feasibility",
+      "expected_label": "Possible"
+    },
+    "0a3f7c67-b612-59b5-a9ff-c4dc86bef8f5": {
+      "status": "filled",
+      "part_id": "5d660977-ed39-50e6-a8bb-38892b5bcf8e",
+      "title": "Roof covering profile",
+      "expected_label": "Frankfurt concrete pan"
+    },
+    "0ef27653-499f-5257-8424-a0a649c6c689": {
+      "status": "filled",
+      "keywords": [
+        "32"
+      ],
+      "title": "Measured roof inclination",
+      "expected_label": "32 degrees"
+    },
+    "15e77c61-82e3-57a6-ae2f-97d43b7080e8": {
+      "status": "filled",
+      "part_id": "db88dad9-0d18-54e6-b536-290f892defb9",
+      "title": "Does the main electrical distribution panel need upgrading?",
+      "expected_label": "No"
+    },
+    "862cdb9f-0412-5cfe-a91d-9aabe5b2fa8e": {
+      "status": "filled",
+      "part_id": "318e4164-222c-5886-81dd-85e3ecae7792",
+      "title": "Current solar generation on site",
+      "expected_label": "No"
+    },
+    "c48d545e-644a-5961-8033-10006c84ad7d": {
+      "status": "filled",
+      "part_id": "652f00e0-adf8-5ea5-b239-aa7e84e35f94",
+      "title": "Grid fee reduction (§ 14a EnWG)",
+      "expected_label": "Module 1 (flat rebate)"
+    },
+    "e9f4875a-18c4-56dc-99d3-a5cb24946747": {
+      "status": "filled",
+      "keywords": [
+        "1EMH0012345678"
+      ],
+      "title": "Primary electricity meter serial",
+      "expected_label": "1EMH0012345678"
+    },
+    "857d3a2d-2092-5923-8ebe-63d6398b851f": {
+      "status": "filled",
+      "part_ids": [
+        "ca30a95e-4c1f-50c7-9a27-9cc425f3f4e9"
+      ],
+      "title": "Domestic hot water preparation",
+      "expected_label": "Central hot water cylinder"
+    },
+    "1a6b7e18-6ba3-5d51-96e2-657be045eac4": {
+      "status": "filled",
+      "part_id": "ed40f8d2-ef41-5892-9a0a-ed3c916409f1",
+      "title": "Existing solar thermal collectors",
+      "expected_label": "No"
+    },
+    "47475384-f563-57d1-8167-cb270343ddeb": {
+      "status": "filled",
+      "part_id": "0f551e2e-63f1-5138-bb75-f58273490f0b",
+      "title": "Clearance to nearest neighbour property",
+      "expected_label": "Over 20 m"
+    },
+    "9d6b0737-ec54-52f6-a111-0cbbcfedac57": {
+      "status": "filled",
+      "keywords": [
+        "96",
+        "2.15"
+      ],
+      "title": "Tightest corridor and stair dimensions to utility room",
+      "expected_label": "Wide utility doorway 96 cm wide and 2.15 m high"
+    },
+    "3521aef0-9c8d-5c99-bb3e-5d09c8e931da": {
+      "status": "filled",
+      "keywords": [
+        "2.45"
+      ],
+      "title": "Boiler room remarks",
+      "expected_label": "2012 gas condensing boiler, 300 L cylinder, 2.45 m ceiling"
+    }
+  },
+  "expected_risk_keywords": [],
+  "expected_ready_teams": [
+    "planning",
+    "offer",
+    "grid",
+    "crew",
+    "homeowner"
+  ]
+}

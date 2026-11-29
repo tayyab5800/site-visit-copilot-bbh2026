@@ -1,0 +1,185 @@
+{
+  "meetingName": "Solar PV and Heat Pump Site Consultation",
+  "segments": [
+    {
+      "timeSeconds": 15.0,
+      "speaker": "Consultant",
+      "text": "Hello, thanks for having me over today. We will walk through the property together and review everything needed for your solar photovoltaic system and heat pump."
+    },
+    {
+      "timeSeconds": 42.0,
+      "speaker": "Homeowner",
+      "text": "Welcome! We are aiming for a target solar capacity between 10 to 15 kWp, ideally right around 12 kWp if the roof area allows."
+    },
+    {
+      "timeSeconds": 68.0,
+      "speaker": "Consultant",
+      "text": "That sizing makes a lot of sense for a home like this. What is your preferred installation window?"
+    },
+    {
+      "timeSeconds": 92.0,
+      "speaker": "Homeowner",
+      "text": "Our preferred installation window is within 3 months, as we would love to have the system running heading into sunny weather."
+    },
+    {
+      "timeSeconds": 118.0,
+      "speaker": "Consultant",
+      "text": "Within 3 months is completely feasible on our schedule. Have you already collected other installer quotes?"
+    },
+    {
+      "timeSeconds": 144.0,
+      "speaker": "Homeowner",
+      "text": "No, no other installer quotes have been collected; you are the first team we contacted."
+    },
+    {
+      "timeSeconds": 170.0,
+      "speaker": "Homeowner",
+      "text": "As an initial special request, we want a huge 15 kWh battery and full backup power right away."
+    },
+    {
+      "timeSeconds": 198.0,
+      "speaker": "Consultant",
+      "text": "Understood. Starting with the exterior, does this property have any historic monument or preservation status?"
+    },
+    {
+      "timeSeconds": 222.0,
+      "speaker": "Homeowner",
+      "text": "No, there is definitely no historic monument or preservation status on the building."
+    },
+    {
+      "timeSeconds": 248.0,
+      "speaker": "Consultant",
+      "text": "Good. Looking across to the adjoining boundary, what is the clearance to the nearest neighbour property?"
+    },
+    {
+      "timeSeconds": 275.0,
+      "speaker": "Homeowner",
+      "text": "It is well over 20 m, about 30 m across the open garden to the fence line."
+    },
+    {
+      "timeSeconds": 302.0,
+      "speaker": "Consultant",
+      "text": "That generous clearance avoids any acoustic issues for an outdoor unit. Regarding facade scaffolding feasibility, it is easily possible on this wide, flat paved walkway surrounding the house."
+    },
+    {
+      "timeSeconds": 330.0,
+      "speaker": "Homeowner",
+      "text": "Yes, that paved walkway goes all the way around, so erecting scaffolding will be very straightforward."
+    },
+    {
+      "timeSeconds": 358.0,
+      "speaker": "Consultant",
+      "text": "Looking at the roof surfaces, is there any current solar generation on site?"
+    },
+    {
+      "timeSeconds": 382.0,
+      "speaker": "Homeowner",
+      "text": "No, we have no current solar generation on site."
+    },
+    {
+      "timeSeconds": 406.0,
+      "speaker": "Consultant",
+      "text": "And do you have any existing solar thermal collectors installed?"
+    },
+    {
+      "timeSeconds": 428.0,
+      "speaker": "Homeowner",
+      "text": "No, there are no existing solar thermal collectors either."
+    },
+    {
+      "timeSeconds": 454.0,
+      "speaker": "Homeowner",
+      "text": "I think the roof tiles are beaver tail clay, if I remember correctly from the original building documents."
+    },
+    {
+      "timeSeconds": 485.0,
+      "speaker": "Consultant",
+      "text": "No, these are interlocking Frankfurt concrete pan tiles at a 32-degree roof inclination."
+    },
+    {
+      "timeSeconds": 512.0,
+      "speaker": "Homeowner",
+      "text": "Ah, thanks for the correction! Frankfurt concrete pan at 32 degrees should give us solid yield for 12 kWp."
+    },
+    {
+      "timeSeconds": 540.0,
+      "speaker": "Consultant",
+      "text": "It is ideal for standard roof hooks. Let us head indoors now to inspect the access path down to the utility room."
+    },
+    {
+      "timeSeconds": 568.0,
+      "speaker": "Homeowner",
+      "text": "Right through here. It is ground-level access all the way in without steps."
+    },
+    {
+      "timeSeconds": 595.0,
+      "speaker": "Consultant",
+      "text": "Measuring the access corridor and entry: the tightest corridor and stair dimensions to the utility room is this wide utility doorway at 96 cm wide and 2.15 m high."
+    },
+    {
+      "timeSeconds": 624.0,
+      "speaker": "Homeowner",
+      "text": "Great, so moving standard heat pump cylinders through that doorway will not be an issue."
+    },
+    {
+      "timeSeconds": 652.0,
+      "speaker": "Consultant",
+      "text": "Not at all. In the boiler room, our ceiling height measures 2.45 m, providing ample vertical working clearance."
+    },
+    {
+      "timeSeconds": 680.0,
+      "speaker": "Homeowner",
+      "text": "For the boiler room remarks, we have a 2012 gas condensing boiler, our 300 L cylinder, and this 2.45 m ceiling."
+    },
+    {
+      "timeSeconds": 710.0,
+      "speaker": "Consultant",
+      "text": "Yes, your domestic hot water preparation is currently supplied by this central hot water cylinder, which we can seamlessly swap over."
+    },
+    {
+      "timeSeconds": 738.0,
+      "speaker": "Homeowner",
+      "text": "That is the plan. We want to remove the gas boiler entirely once the heat pump arrives."
+    },
+    {
+      "timeSeconds": 766.0,
+      "speaker": "Consultant",
+      "text": "Now checking your main electrical distribution panel: it is a modern cabinet with an empty DIN-rail bay, so it does not need upgrading."
+    },
+    {
+      "timeSeconds": 795.0,
+      "speaker": "Consultant",
+      "text": "I will note down the primary electricity meter serial number: 1EMH0012345678."
+    },
+    {
+      "timeSeconds": 824.0,
+      "speaker": "Homeowner",
+      "text": "Got it. How does the grid fee reduction under Section 14a EnWG work for the heat pump?"
+    },
+    {
+      "timeSeconds": 852.0,
+      "speaker": "Consultant",
+      "text": "You can select Module 1 for a flat rebate or Module 2 for percentage-based consumption reduction."
+    },
+    {
+      "timeSeconds": 878.0,
+      "speaker": "Homeowner",
+      "text": "We prefer Module 1, the flat rebate, for our grid fee reduction."
+    },
+    {
+      "timeSeconds": 906.0,
+      "speaker": "Consultant",
+      "text": "Module 1 is recorded. What are your thoughts on an intelligent home energy management controller?"
+    },
+    {
+      "timeSeconds": 938.0,
+      "speaker": "Homeowner",
+      "text": "I am honestly not sure if we really need smart energy management... alright yes, I definitely want the home energy management controller."
+    },
+    {
+      "timeSeconds": 970.0,
+      "speaker": "Homeowner",
+      "text": "Also, thinking through our budget: actually skip the battery and backup power for now, just put an empty conduit for a future wallbox."
+    }
+  ]
+}

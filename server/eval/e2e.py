@@ -366,8 +366,11 @@ def format_markdown_report(rows: list[dict[str, Any]]) -> str:
     overall_voice_pct = (tot_voice_pass / tot_voice_total * 100.0) if tot_voice_total else 0.0
     overall_risk_pct = (tot_risk_hits / tot_risk_total * 100.0) if tot_risk_total else 0.0
 
+    n_en = sum(1 for r in rows if r["language"] == "en")
+    n_reonic = sum(1 for r in rows if r["checklist_kind"] == "reonic-example")
     lines.append(
-        f"| **TOTAL ({len(rows)} visits)** | 4 EN / 4 DE | 6 Reonic / 2 Custom | "
+        f"| **TOTAL ({len(rows)} visits)** | {n_en} EN / {len(rows) - n_en} DE | "
+        f"{n_reonic} Reonic / {len(rows) - n_reonic} Custom | "
         f"**{tot_item_pass}/{tot_item_total} ({overall_item_pct:.1f}%)** | "
         f"**{tot_slot_ok}/{tot_photos} ({overall_slot_pct:.1f}%) / {tot_qual_ok}/{tot_photos} ({overall_qual_pct:.1f}%)** | "
         f"**{tot_voice_pass}/{tot_voice_total} ({overall_voice_pct:.1f}%)** | "

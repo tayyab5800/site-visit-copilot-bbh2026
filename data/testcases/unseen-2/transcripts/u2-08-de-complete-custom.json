@@ -1,0 +1,195 @@
+{
+  "meetingName": "Vor-Ort-Begehung Photovoltaik und Wärmepumpe",
+  "segments": [
+    {
+      "timeSeconds": 14.0,
+      "speaker": "Berater",
+      "text": "Guten Tag, vielen Dank für den freundlichen Empfang! Wir schauen uns heute das Dach, die Zuwegung, den Heizungskeller und den Zählerschrank an."
+    },
+    {
+      "timeSeconds": 28.5,
+      "speaker": "Hausbesitzerin",
+      "text": "Guten Tag! Sehr gerne, das Haus ist relativ modern und gut in Schuss, kommen Sie einfach mit."
+    },
+    {
+      "timeSeconds": 45.0,
+      "speaker": "Berater",
+      "text": "Perfekt. Bevor wir nach draußen gehen: Steht das Gebäude unter Denkmalschutz und haben Sie bereits andere Angebote für das Vorhaben eingeholt?"
+    },
+    {
+      "timeSeconds": 62.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Nein, ein Denkmalschutz besteht hier absolut nicht. Und nein, wir haben bisher noch gar keine anderen Angebote eingeholt."
+    },
+    {
+      "timeSeconds": 80.0,
+      "speaker": "Berater",
+      "text": "Alles klar, das ist notiert. Wann stellen Sie sich die Umsetzung denn zeitlich vor?"
+    },
+    {
+      "timeSeconds": 95.5,
+      "speaker": "Hausbesitzerin",
+      "text": "Unser bevorzugter Installationszeitraum wäre in 4 bis 6 Monaten, das würde bei uns zeitlich am besten passen."
+    },
+    {
+      "timeSeconds": 118.0,
+      "speaker": "Berater",
+      "text": "In 4 bis 6 Monaten passt bei uns von der Kapazitätsplanung her hervorragend. Welche Anlagengröße bei der Photovoltaik peilen Sie denn an?"
+    },
+    {
+      "timeSeconds": 137.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Wir stellen uns eine Zielgröße von 6 bis 10 kWp vor, idealerweise so um die 8,5 kWp, damit unser Eigenbedarf gut gedeckt ist."
+    },
+    {
+      "timeSeconds": 158.0,
+      "speaker": "Berater",
+      "text": "Das ist eine sehr solide Dimensionierung. Lassen Sie uns kurz in den Garten gehen und das Dach sowie den Abstand zum Nachbarn prüfen."
+    },
+    {
+      "timeSeconds": 178.5,
+      "speaker": "Hausbesitzerin",
+      "text": "Hier im Garten sieht man es gut: Der Abstand zum nächsten Nachbargrundstück beträgt über 20 Meter, das sind bestimmt 35 Meter freier Garten bis zur Grundstücksgrenze."
+    },
+    {
+      "timeSeconds": 204.0,
+      "speaker": "Berater",
+      "text": "Das ist reichlich Platz für alle Abstandsregeln. Auch der Untergrund rund um die Fassade ist komplett eben, ein Fassadengerüst ist hier absolut problemlos möglich."
+    },
+    {
+      "timeSeconds": 226.5,
+      "speaker": "Hausbesitzerin",
+      "text": "Das freut mich. Was die Dachneigung angeht, ich schätze mal, das müssten so ungefähr 45 Grad sein, oder?"
+    },
+    {
+      "timeSeconds": 249.0,
+      "speaker": "Berater",
+      "text": "Ich halte kurz meinen Winkelmesser an den Ortgang: Es sind genau 35 Grad Dachneigung und intakte dunkle Frankfurter Pfannen aus Beton."
+    },
+    {
+      "timeSeconds": 268.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Ah, 35 Grad, gut, dass Sie nachgemessen haben! Und die Eindeckung ist tatsächlich die klassische Frankfurter Pfanne."
+    },
+    {
+      "timeSeconds": 289.5,
+      "speaker": "Berater",
+      "text": "Haben Sie aktuell eigentlich schon irgendeine Solaranlage oder vielleicht ein Balkonkraftwerk in Betrieb?"
+    },
+    {
+      "timeSeconds": 305.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Nein, aktuell haben wir gar keine Solaranlage oder Balkonkraftwerk auf dem Grundstück."
+    },
+    {
+      "timeSeconds": 322.0,
+      "speaker": "Berater",
+      "text": "Und wie sieht es mit Solarthermie auf dem Dach für Warmwasser aus?"
+    },
+    {
+      "timeSeconds": 336.5,
+      "speaker": "Hausbesitzerin",
+      "text": "Nein, Solarthermie-Kollektoren sind ebenfalls keine vorhanden."
+    },
+    {
+      "timeSeconds": 354.0,
+      "speaker": "Berater",
+      "text": "Wunderbar, dann ist das Dach komplett frei. Dann lassen Sie uns jetzt den Weg nach unten zum Hausanschluss- und Heizungsraum ansehen."
+    },
+    {
+      "timeSeconds": 376.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Gerne, hier entlang zur Kelleraußentreppe. Die ist vor zwei Jahren neu angelegt worden."
+    },
+    {
+      "timeSeconds": 398.5,
+      "speaker": "Berater",
+      "text": "Ich messe den Durchgang aus: Der Kellerzugang ist 98 cm breit und 2,18 m hoch, das reicht völlig für alle gängigen Komponenten."
+    },
+    {
+      "timeSeconds": 420.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Sehr gut, da müssen wir uns also um den Transport keine Sorgen machen. Hier drüben ist der Heizungsraum."
+    },
+    {
+      "timeSeconds": 442.0,
+      "speaker": "Berater",
+      "text": "Ich notiere: Ein Gas-Brennwertgerät Baujahr 2015 mit 300-Liter-Speicher, dazu viel Platz und eine lichte Deckenhöhe von 2,50 m."
+    },
+    {
+      "timeSeconds": 465.5,
+      "speaker": "Hausbesitzerin",
+      "text": "Ganz genau, die Gasheizung stammt aus 2015 und funktioniert tadellos, aber wir wollen zukunftssicher umrüsten."
+    },
+    {
+      "timeSeconds": 486.0,
+      "speaker": "Berater",
+      "text": "Und die Warmwasserbereitung im Haus läuft aktuell komplett über diesen Speicher?"
+    },
+    {
+      "timeSeconds": 501.5,
+      "speaker": "Hausbesitzerin",
+      "text": "Ja, die zentrale Warmwasserbereitung läuft vollständig über diesen 300-Liter-Warmwasserspeicher."
+    },
+    {
+      "timeSeconds": 523.0,
+      "speaker": "Berater",
+      "text": "Ausgezeichnet. Werfen wir nun einen Blick auf die elektrische Unterverteilung und den Zählerschrank hier an der Wand."
+    },
+    {
+      "timeSeconds": 542.5,
+      "speaker": "Hausbesitzerin",
+      "text": "Reicht der Kasten aus, oder müssen wir den Zählerschrank erneuern?"
+    },
+    {
+      "timeSeconds": 560.0,
+      "speaker": "Berater",
+      "text": "Das ist ein moderner Hager-Zählerschrank mit freiem Zählerplatz. Er braucht definitiv kein Upgrade."
+    },
+    {
+      "timeSeconds": 578.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Das spart natürlich Aufwand. Hier ist der aktuelle Stromzähler."
+    },
+    {
+      "timeSeconds": 594.5,
+      "speaker": "Berater",
+      "text": "Ich erfasse kurz die Seriennummer des Hauptstromzählers: 1ISK0098765432."
+    },
+    {
+      "timeSeconds": 612.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Genau, das ist der Zähler für unseren bisherigen Hausstrom."
+    },
+    {
+      "timeSeconds": 630.0,
+      "speaker": "Berater",
+      "text": "Für die Netzentgeltreduzierung nach Paragraph 14a EnWG: Bevorzugen Sie die Pauschale in Modul 1 oder Modul 2 mit getrennter Messung?"
+    },
+    {
+      "timeSeconds": 651.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Wir haben uns dazu informiert und möchten Paragraph 14a EnWG Modul 2 mit separatem Zähler wählen."
+    },
+    {
+      "timeSeconds": 673.5,
+      "speaker": "Berater",
+      "text": "Sehr vernünftig, der zweite Zählerplatz ist ja vorhanden. Wie sieht es mit intelligenter Steuerung aus, möchten Sie einen Home Energy Management Controller?"
+    },
+    {
+      "timeSeconds": 699.0,
+      "speaker": "Hausbesitzerin",
+      "text": "Ich bin mir erst unsicher, ob wir einen Energiemanager brauchen... okay ja, wir möchten den Home Energy Management Controller unbedingt dabei haben."
+    },
+    {
+      "timeSeconds": 724.0,
+      "speaker": "Berater",
+      "text": "Wunderbar, dann nehme ich das Energiemanagementsystem fest auf. Haben Sie noch weitere Sonderwünsche bezüglich Speicher oder Ladestation?"
+    },
+    {
+      "timeSeconds": 751.5,
+      "speaker": "Hausbesitzerin",
+      "text": "Wir wollen sofort einen großen Batteriespeicher mit Ersatzstrom... ach wissen Sie was, lassen wir den Batteriespeicher vorerst doch weg, legen Sie einfach nur ein Leerrohr für eine spätere Wallbox."
+    }
+  ]
+}

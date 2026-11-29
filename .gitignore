@@ -15,6 +15,9 @@ docs/
 data/*
 !data/fixtures/
 !data/testcases/
+# Reports the e2e runner writes next to a test set
+data/testcases/**/report.md
+data/testcases/**/e2e_report.json
 Reonic_*
 
 # Build and tooling
