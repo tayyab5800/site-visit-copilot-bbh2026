@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AskHomeownerDialog } from "./components/AskHomeownerDialog";
 import { ChecklistView } from "./components/ChecklistView";
 import { UploadForm } from "./components/UploadForm";
 import { FALLBACK_MOCK_VISIT } from "./mock";
-import type { VisitResult } from "./types";
+import type { SmsDraft, SmsSentResult, VisitResult } from "./types";
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, "") ||
@@ -36,6 +37,15 @@ export function App() {
   const [savingItems, setSavingItems] = useState<Record<string, boolean>>({});
   const [addingPhoto, setAddingPhoto] = useState(false);
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
+
+  const [draftingSms, setDraftingSms] = useState(false);
+  const [smsDraft, setSmsDraft] = useState<SmsDraft | null>(null);
+  const [sendingSms, setSendingSms] = useState(false);
+  const [smsError, setSmsError] = useState<string | null>(null);
+  const [dialogSentSms, setDialogSentSms] = useState<SmsSentResult | null>(
+    null
+  );
+  const [lastSms, setLastSms] = useState<SmsSentResult | null>(null);
 
   const pollAbortRef = useRef<AbortController | null>(null);
 
@@ -76,6 +86,10 @@ export function App() {
       const data = (await res.json()) as VisitResult;
       setVisit(data);
       setUsingFallback(false);
+      setSmsDraft(null);
+      setDialogSentSms(null);
+      setLastSms(null);
+      setSmsError(null);
       setLiveNotice("Loaded cached sample visit.");
     } catch (err) {
       const reason = err instanceof Error ? err.message : "network error";
@@ -121,6 +135,10 @@ export function App() {
         if ("checklist" in initial) {
           setVisit(initial);
           setUsingFallback(false);
+          setSmsDraft(null);
+          setDialogSentSms(null);
+          setLastSms(null);
+          setSmsError(null);
           setUploadStatus(`Visit ${initial.visitId} ready.`);
           setAnalyzing(false);
           return;
@@ -158,6 +176,10 @@ export function App() {
           const completed = (await pollRes.json()) as VisitResult;
           setVisit(completed);
           setUsingFallback(false);
+          setSmsDraft(null);
+          setDialogSentSms(null);
+          setLastSms(null);
+          setSmsError(null);
           setUploadStatus(
             `Analysis complete (${completed.photos.length} photos, ${completed.flags.length} flags).`
           );
@@ -253,6 +275,72 @@ export function App() {
     [visit, usingFallback]
   );
 
+  const handleAskHomeowner = useCallback(async () => {
+    if (!visit || usingFallback) return;
+    setDraftingSms(true);
+    setErrorMsg(null);
+    setSmsError(null);
+    setDialogSentSms(null);
+    try {
+      const res = await fetch(
+        `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/ask`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "draft" }),
+        }
+      );
+      if (!res.ok) {
+        throw new Error(await readErrorDetail(res));
+      }
+      const draft = (await res.json()) as SmsDraft;
+      setSmsDraft(draft);
+      setLiveNotice("Drafted homeowner follow-up SMS for review.");
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "network error";
+      setErrorMsg(`Could not draft homeowner SMS: ${reason}`);
+    } finally {
+      setDraftingSms(false);
+    }
+  }, [visit, usingFallback]);
+
+  const handleApproveSendSms = useCallback(
+    async (message: string) => {
+      if (!visit || usingFallback) return;
+      setSendingSms(true);
+      setSmsError(null);
+      try {
+        const res = await fetch(
+          `${API_BASE}/visits/${encodeURIComponent(visit.visitId)}/ask`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "send", message }),
+          }
+        );
+        if (!res.ok) {
+          throw new Error(await readErrorDetail(res));
+        }
+        const sent = (await res.json()) as SmsSentResult;
+        setDialogSentSms(sent);
+        setLastSms(sent);
+        setLiveNotice("Approved SMS sent via Vonage.");
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "network error";
+        setSmsError(`Could not send SMS: ${reason}`);
+      } finally {
+        setSendingSms(false);
+      }
+    },
+    [visit, usingFallback]
+  );
+
+  const handleCloseSmsDialog = useCallback(() => {
+    setSmsDraft(null);
+    setDialogSentSms(null);
+    setSmsError(null);
+  }, []);
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -310,12 +398,24 @@ export function App() {
               disabled={usingFallback}
               savingItems={savingItems}
               addingPhoto={addingPhoto}
+              draftingSms={draftingSms}
+              lastSms={lastSms}
               onPatchItem={handlePatchItem}
               onAddPhotos={handleAddPhotos}
+              onAskHomeowner={handleAskHomeowner}
             />
           )
         )}
       </main>
+
+      <AskHomeownerDialog
+        draft={smsDraft}
+        sending={sendingSms}
+        sentResult={dialogSentSms}
+        sendError={smsError}
+        onApproveSend={handleApproveSendSms}
+        onClose={handleCloseSmsDialog}
+      />
     </div>
   );
 }

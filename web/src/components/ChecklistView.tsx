@@ -11,6 +11,7 @@ import type {
   Evidence,
   ItemStatus,
   PhotoInfo,
+  SmsSentResult,
   VisitResult,
 } from "../types";
 
@@ -20,8 +21,11 @@ type Props = {
   disabled?: boolean;
   savingItems: Record<string, boolean>;
   addingPhoto: boolean;
+  draftingSms: boolean;
+  lastSms: SmsSentResult | null;
   onPatchItem: (itemId: string, value: unknown) => Promise<void>;
   onAddPhotos: (files: File[]) => Promise<void>;
+  onAskHomeowner: () => Promise<void>;
 };
 
 type StatusFilter = "all" | ItemStatus;
@@ -156,8 +160,11 @@ export function ChecklistView({
   disabled = false,
   savingItems,
   addingPhoto,
+  draftingSms,
+  lastSms,
   onPatchItem,
   onAddPhotos,
+  onAskHomeowner,
 }: Props) {
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(
@@ -615,7 +622,25 @@ export function ChecklistView({
       <section className="card flags-card" aria-labelledby="flags-heading">
         <div className="section-head">
           <h2 id="flags-heading">Flags ({visit.flags.length})</h2>
+          {!disabled && (
+            <button
+              type="button"
+              className="btn-primary btn-ask-homeowner"
+              disabled={draftingSms}
+              onClick={() => {
+                void onAskHomeowner();
+              }}
+            >
+              {draftingSms ? "Drafting SMS…" : "Ask homeowner (SMS)"}
+            </button>
+          )}
         </div>
+        {lastSms && (
+          <p className="sms-sent-banner" role="status">
+            SMS sent via Vonage (ID: <code>{lastSms.messageId || "accepted"}</code>) — “
+            {lastSms.message}”
+          </p>
+        )}
         {visit.flags.length === 0 ? (
           <p className="empty-text">No flags raised for this visit.</p>
         ) : (

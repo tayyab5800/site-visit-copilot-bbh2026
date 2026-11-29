@@ -127,3 +127,26 @@ export type VisitResult = {
   photos: PhotoInfo[];
   flags: Flag[];
 };
+
+export type SmsDraft = {
+  visitId: string;
+  status: "draft";
+  message: string;
+  charCount: number;
+  maxRecommendedChars: number;
+  missingItems: string[];
+  includedItems: string[];
+  from: string;
+  configured: boolean;
+};
+
+export type SmsSentResult = {
+  visitId: string;
+  status: "sent";
+  provider: string;
+  messageId: string;
+  from: string;
+  message: string;
+  charCount: number;
+  messageCount: number;
+};

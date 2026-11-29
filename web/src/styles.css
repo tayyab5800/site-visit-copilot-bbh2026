@@ -902,3 +902,131 @@ dialog.photo-dialog::backdrop {
   font-size: 0.9rem;
   color: #334155;
 }
+
+/* Homeowner SMS approval modal (modern-web-guidance: dialog + forms) */
+.btn-ask-homeowner {
+  font-size: 0.86rem;
+  padding: 0.4rem 0.8rem;
+}
+
+.sms-sent-banner {
+  margin: 0 0 0.75rem;
+  padding: 0.55rem 0.75rem;
+  background: #f0fdf4;
+  border: 1px solid #86efac;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  color: #14532d;
+}
+
+dialog.sms-dialog[open] {
+  display: flex;
+  width: min(92vw, 560px);
+  max-height: 90vh;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+dialog.sms-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.sms-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.65);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sms-dialog-inner {
+  width: 100%;
+}
+
+.sms-meta-row {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.84rem;
+  color: #475569;
+}
+
+.sms-missing-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+}
+
+.sms-items-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.sms-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sms-textarea {
+  border-color: #767676;
+  font-size: max(1rem, 1em);
+  min-block-size: 4lh;
+}
+
+.sms-textarea[aria-invalid="true"] {
+  border-color: #dc2626;
+}
+
+.sms-help-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: #475569;
+}
+
+.sms-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.sms-sent-box {
+  padding: 0.8rem;
+  border-radius: 8px;
+  background: #f0fdf4;
+  border: 1px solid #86efac;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sms-sent-title {
+  margin: 0;
+  font-weight: 700;
+  color: #14532d;
+}
+
+.sms-sent-detail {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #166534;
+}
+
+.sms-sent-preview {
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  background: #ffffff;
+  border: 1px solid #bbf7d0;
+  border-radius: 6px;
+  font-size: 0.88rem;
+  color: #0f172a;
+}

@@ -4,7 +4,7 @@ import logging
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
@@ -16,6 +16,7 @@ from starlette.datastructures import UploadFile
 from server.pipeline.photos import triage_photos
 from server.pipeline.resolve import resolve_visit
 from server.pipeline.transcript import extract_transcript_facts
+from server.sms import VonageConfigError, VonageSendError, draft_homeowner_sms, send_vonage_sms
 from server.store import query_most_missed_items, record_visit
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -50,6 +51,11 @@ VISITS_LOCK = threading.Lock()
 class ItemPatchRequest(BaseModel):
     value: Any = None
     note: str | None = None
+
+
+class AskHomeownerRequest(BaseModel):
+    action: Literal["draft", "send"] = "draft"
+    message: str | None = None
 
 
 def _load_json(path: Path, hint: str) -> dict[str, Any]:
@@ -576,6 +582,45 @@ async def add_visit_photos(visit_id: str, request: Request) -> dict[str, Any]:
     record_visit(result)
     logger.info("added %d photo(s) to visit %s (total=%d)", len(new_paths), visit_id, len(result["photos"]))
     return result
+
+
+@app.post("/visits/{visit_id}/ask")
+def ask_homeowner(visit_id: str, body: AskHomeownerRequest | None = None) -> dict[str, Any]:
+    req = body or AskHomeownerRequest()
+    with VISITS_LOCK:
+        record = VISITS.get(visit_id)
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Visit not found; load GET /visits/sample or create one with POST /visits.",
+            )
+        if record["state"] == "running":
+            raise HTTPException(status_code=409, detail="Visit is still running; wait before drafting an SMS.")
+        if record["state"] == "failed":
+            raise HTTPException(status_code=500, detail=f"Visit pipeline failed: {record['error']}")
+        result = copy.deepcopy(record["result"])
+
+    if req.action == "draft":
+        draft = draft_homeowner_sms(result)
+        logger.info("drafted homeowner sms visit=%s missing=%d chars=%d", visit_id, len(draft["missingItems"]), draft["charCount"])
+        return draft
+
+    if not req.message or not req.message.strip():
+        raise HTTPException(status_code=400, detail="Message text is required to send SMS.")
+
+    try:
+        sent = send_vonage_sms(req.message)
+    except (ValueError, VonageConfigError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except VonageSendError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    response = {"visitId": visit_id, **sent}
+    with VISITS_LOCK:
+        current = VISITS.get(visit_id)
+        if current is not None:
+            current["last_sms"] = response
+    return response
 
 
 @app.get("/visits/{visit_id}/photos/{file}")
