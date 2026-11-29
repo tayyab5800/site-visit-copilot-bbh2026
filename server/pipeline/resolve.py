@@ -12,6 +12,7 @@ from server.pipeline.concepts import (
     load_cached_concepts,
     map_checklist_concepts,
 )
+from server.pipeline.handoff import compute_handoff
 from server.pipeline.photos import (
     DEFAULT_MODEL,
     REPO_ROOT,
@@ -739,12 +740,20 @@ def resolve_visit(
         hidden_item_ids=hidden_ids,
         concept_map=concepts,
     )
+    handoff = compute_handoff(
+        checklist,
+        photo_results,
+        flags,
+        concept_map=concepts,
+        hidden_item_ids=hidden_ids,
+    )
 
     return {
         "visitId": visit_id or str(uuid4()),
         "checklist": checklist,
         "photos": [to_photo_info(p) for p in photo_results],
         "flags": flags,
+        "handoff": handoff,
     }
 
 

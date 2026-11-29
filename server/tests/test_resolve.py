@@ -604,7 +604,7 @@ def test_end_to_end_cached_pipeline_on_transcript1_and_risk_photos() -> None:
         use_cache=True,
     )
 
-    assert set(res.keys()) == {"visitId", "checklist", "photos", "flags"}
+    assert set(res.keys()) == {"visitId", "checklist", "photos", "flags", "handoff"}
     assert len(res["photos"]) == len(photo_files)
     assert max(_all_confidences(res)) <= MAX_AGREED_CONFIDENCE
 

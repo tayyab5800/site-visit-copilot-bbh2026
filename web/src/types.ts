@@ -121,11 +121,35 @@ export type Checklist = {
   blocks: ChecklistBlock[];
 };
 
+export type HandoffStatus = "ready" | "blocked" | "warn";
+
+export type HandoffTeam = "planning" | "offer" | "grid" | "crew" | "homeowner";
+
+export type HandoffEntry = {
+  label: string;
+  reason: string;
+  status: HandoffStatus;
+  itemIds: string[];
+};
+
+export type HandoffRow = {
+  team: HandoffTeam;
+  label: string;
+  step: number;
+  status: HandoffStatus;
+  count: number;
+  summary: string;
+  itemIds: string[];
+  notes: string[];
+  items: HandoffEntry[];
+};
+
 export type VisitResult = {
   visitId: string;
   checklist: Checklist;
   photos: PhotoInfo[];
   flags: Flag[];
+  handoff?: HandoffRow[];
 };
 
 export type SmsDraft = {

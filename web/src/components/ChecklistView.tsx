@@ -14,6 +14,7 @@ import type {
   SmsSentResult,
   VisitResult,
 } from "../types";
+import { HandoffPanel } from "./HandoffPanel";
 
 type Props = {
   visit: VisitResult;
@@ -617,6 +618,17 @@ export function ChecklistView({
           ))}
         </div>
       </section>
+
+      {/* Handoff workflow bar: "Who can start now" */}
+      {visit.handoff && visit.handoff.length > 0 && (
+        <HandoffPanel
+          handoff={visit.handoff}
+          itemTitleById={itemTitleById}
+          disabled={disabled}
+          onJumpToItem={jumpToItem}
+          onAskHomeowner={onAskHomeowner}
+        />
+      )}
 
       {/* Flags panel with evidence chips */}
       <section className="card flags-card" aria-labelledby="flags-heading">

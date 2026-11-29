@@ -323,7 +323,7 @@ def test_get_sample_visit_runs_cached_pipeline_under_2s_and_supports_patch() -> 
     assert elapsed < 2.0, f"GET /visits/sample took {elapsed:.2f}s (must be < 2.0s from cache)"
 
     visit = res.json()
-    assert set(visit.keys()) == {"visitId", "checklist", "photos", "flags"}
+    assert set(visit.keys()) == {"visitId", "checklist", "photos", "flags", "handoff"}
     assert len(visit["photos"]) >= 5
     risk_texts = [f["text"].lower() for f in visit["flags"] if f["level"] == "risk"]
     assert any("meter cabinet" in t for t in risk_texts)
