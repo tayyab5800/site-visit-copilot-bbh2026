@@ -17,6 +17,7 @@ import {
   STATUS_LABELS,
   type VisitIndex,
 } from "../utils/visitHelpers";
+import type { WorkspaceTabId } from "./WorkflowTabs";
 
 const STATUS_LABEL: Record<HandoffStatus, string> = {
   ready: "Ready",
@@ -101,8 +102,6 @@ export function EvidenceChips({
   );
 }
 
-type PlanStep = "documentation" | "existing" | "extras";
-
 const FILLABLE = new Set(["Radio", "Checkbox", "Freetext", "Image"]);
 
 function visitCounts(visit: VisitResult) {
@@ -129,43 +128,60 @@ function visitCounts(visit: VisitResult) {
 
 type PlanSideNavProps = {
   visit: VisitResult;
-  active: PlanStep;
-  existingSummary: string;
-  extrasCount: number;
+  index: VisitIndex;
+  active: WorkspaceTabId;
+  onNavigate: (tab: WorkspaceTabId) => void;
 };
 
-/* Left side list like Reonic's planning steps, with the visit's key figures underneath. */
-function PlanSideNav({ visit, active, existingSummary, extrasCount }: PlanSideNavProps) {
+function rowSummary(row: HandoffRow | undefined, readyText: string): string {
+  if (!row || row.status === "ready") return readyText;
+  return `${STATUS_LABEL[row.status]} · ${row.count}`;
+}
+
+/* Left step list shared by tabs 2-6 (like Reonic's planning steps), with the visit's key figures. */
+export function PlanSideNav({ visit, index, active, onNavigate }: PlanSideNavProps) {
   const counts = visitCounts(visit);
-  const steps: { key: PlanStep; roman: string; title: string; sub: string }[] = [
+  const existingRows = extractExistingTechRows(index);
+  const hasExisting = existingRows.some(
+    (r) => r.status === "filled" && !/^no\b/i.test(r.answer.trim())
+  );
+  const extrasCount = extractOfferExtras(visit, index.handoffByTeam.get("offer")).length;
+  const homeowner = index.handoffByTeam.get("homeowner");
+  const steps: { key: WorkspaceTabId; roman: string; title: string; sub: string }[] = [
+    { key: "site-doc", roman: "I", title: "Site documentation", sub: `${counts.filled} of ${counts.total} verified` },
     {
-      key: "documentation",
-      roman: "I",
-      title: "Site documentation",
-      sub: `${counts.filled} of ${counts.total} verified`,
+      key: "planning",
+      roman: "II",
+      title: "Existing",
+      sub: hasExisting ? "Customer already has something" : "No existing technologies",
     },
-    { key: "existing", roman: "II", title: "Existing", sub: existingSummary },
+    { key: "offer", roman: "III", title: "Extras", sub: extrasCount === 0 ? "Nothing extra" : `${extrasCount} suggested` },
+    { key: "grid", roman: "IV", title: "Grid registration", sub: rowSummary(index.handoffByTeam.get("grid"), "Ready") },
+    { key: "crew", roman: "V", title: "Install crew", sub: rowSummary(index.handoffByTeam.get("crew"), "Clear access") },
     {
-      key: "extras",
-      roman: "III",
-      title: "Extras",
-      sub: extrasCount === 0 ? "Nothing extra" : `${extrasCount} suggested`,
+      key: "homeowner",
+      roman: "VI",
+      title: "Homeowner (SMS)",
+      sub: !homeowner || homeowner.count === 0 ? "Nothing to ask" : `${homeowner.count} to ask`,
     },
   ];
   return (
-    <aside className="rx-plan-nav" aria-label="Planning steps">
+    <aside className="rx-plan-nav" aria-label="Workflow steps">
       <ol className="rx-plan-steps">
         {steps.map((step) => (
-          <li
-            key={step.key}
-            className={step.key === active ? "rx-plan-step is-active" : "rx-plan-step"}
-            aria-current={step.key === active ? "step" : undefined}
-          >
-            <span className="rx-roman">{step.roman}</span>
-            <span className="rx-plan-step-text">
-              <strong>{step.title}</strong>
-              <small>{step.sub}</small>
-            </span>
+          <li key={step.key}>
+            <button
+              type="button"
+              className={step.key === active ? "rx-plan-step is-active" : "rx-plan-step"}
+              aria-current={step.key === active ? "step" : undefined}
+              onClick={() => onNavigate(step.key)}
+            >
+              <span className="rx-roman">{step.roman}</span>
+              <span className="rx-plan-step-text">
+                <strong>{step.title}</strong>
+                <small>{step.sub}</small>
+              </span>
+            </button>
           </li>
         ))}
       </ol>
@@ -223,6 +239,7 @@ type PlanningTabProps = {
   onPreviewPhoto: (photo: PhotoInfo) => void;
   onPrevious: () => void;
   onNext: () => void;
+  onNavigate: (tab: WorkspaceTabId) => void;
 };
 
 export function PlanningExistingTab({
@@ -234,22 +251,17 @@ export function PlanningExistingTab({
   onPreviewPhoto,
   onPrevious,
   onNext,
+  onNavigate,
 }: PlanningTabProps) {
   const existingRows = extractExistingTechRows(index);
   const blockers = row?.items ?? [];
-  const extrasCount = extractOfferExtras(visit, index.handoffByTeam.get("offer")).length;
   const hasExisting = existingRows.some(
     (r) => r.status === "filled" && !/^no\b/i.test(r.answer.trim())
   );
 
   return (
     <div className="rx-planning">
-      <PlanSideNav
-        visit={visit}
-        active="existing"
-        existingSummary={hasExisting ? "Customer already has something" : "No existing technologies"}
-        extrasCount={extrasCount}
-      />
+      <PlanSideNav visit={visit} index={index} active="planning" onNavigate={onNavigate} />
       <section className="rx-plan-card" aria-labelledby="rx-existing-title">
         <div className="rx-plan-card-head">
           <span className="rx-plan-card-icon" aria-hidden="true">
@@ -347,6 +359,7 @@ type OfferTabProps = {
   onPreviewPhoto: (photo: PhotoInfo) => void;
   onPrevious: () => void;
   onNext: () => void;
+  onNavigate: (tab: WorkspaceTabId) => void;
 };
 
 export function OfferExtrasTab({
@@ -358,21 +371,13 @@ export function OfferExtrasTab({
   onPreviewPhoto,
   onPrevious,
   onNext,
+  onNavigate,
 }: OfferTabProps) {
   const extras = extractOfferExtras(visit, row);
-  const existingRows = extractExistingTechRows(index);
-  const hasExisting = existingRows.some(
-    (r) => r.status === "filled" && !/^no\b/i.test(r.answer.trim())
-  );
 
   return (
     <div className="rx-planning">
-      <PlanSideNav
-        visit={visit}
-        active="extras"
-        existingSummary={hasExisting ? "Customer already has something" : "No existing technologies"}
-        extrasCount={extras.length}
-      />
+      <PlanSideNav visit={visit} index={index} active="offer" onNavigate={onNavigate} />
       <section className="rx-plan-card" aria-labelledby="rx-extras-title">
         <div className="rx-plan-card-head">
           <h2 className="rx-variant">

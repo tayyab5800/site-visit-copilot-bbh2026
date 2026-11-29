@@ -16,6 +16,7 @@ import { SyncDialog } from "./components/SyncDialog";
 import {
   HomeownerSmsTab,
   OfferExtrasTab,
+  PlanSideNav,
   PlanningExistingTab,
   SimpleTeamTab,
 } from "./components/TeamWorkspaceTabs";
@@ -787,6 +788,7 @@ export function App() {
                     onPreviewPhoto={setPreviewPhoto}
                     onPrevious={() => setActiveTab("site-doc")}
                     onNext={() => setActiveTab("offer")}
+                    onNavigate={setActiveTab}
                   />
                 )}
 
@@ -800,47 +802,78 @@ export function App() {
                     onPreviewPhoto={setPreviewPhoto}
                     onPrevious={() => setActiveTab("planning")}
                     onNext={() => setActiveTab("grid")}
+                    onNavigate={setActiveTab}
                   />
                 )}
 
                 {activeTab === "grid" && (
-                  <SimpleTeamTab
-                    eyebrow="Grid registration"
-                    title="Grid operator registration readiness"
-                    lead="Required grid registration documents, meter readings, and main fuse checks."
-                    emptyMessage="No open blockers — Grid registration can start right away."
-                    row={index.handoffByTeam.get("grid")}
-                    index={index}
-                    onJumpToItem={handleJumpToItem}
-                  />
+                  <div className="rx-planning">
+                    <PlanSideNav
+                      visit={visit}
+                      index={index}
+                      active="grid"
+                      onNavigate={setActiveTab}
+                    />
+                    <div className="rx-plan-body">
+                      <SimpleTeamTab
+                        eyebrow="Grid registration"
+                        title="Grid operator registration readiness"
+                        lead="Required grid registration documents, meter readings, and main fuse checks."
+                        emptyMessage="No open blockers — Grid registration can start right away."
+                        row={index.handoffByTeam.get("grid")}
+                        index={index}
+                        onJumpToItem={handleJumpToItem}
+                      />
+                    </div>
+                  </div>
                 )}
 
                 {activeTab === "crew" && (
-                  <SimpleTeamTab
-                    eyebrow="Install crew"
-                    title="Site safety, access & installation hazards"
-                    lead="Physical constraints flagged from site photos and walkthrough notes."
-                    emptyMessage="No site hazards flagged — Install crew has clear access."
-                    row={index.handoffByTeam.get("crew")}
-                    index={index}
-                    onJumpToItem={handleJumpToItem}
-                  />
+                  <div className="rx-planning">
+                    <PlanSideNav
+                      visit={visit}
+                      index={index}
+                      active="crew"
+                      onNavigate={setActiveTab}
+                    />
+                    <div className="rx-plan-body">
+                      <SimpleTeamTab
+                        eyebrow="Install crew"
+                        title="Site safety, access & installation hazards"
+                        lead="Physical constraints flagged from site photos and walkthrough notes."
+                        emptyMessage="No site hazards flagged — Install crew has clear access."
+                        row={index.handoffByTeam.get("crew")}
+                        index={index}
+                        onJumpToItem={handleJumpToItem}
+                      />
+                    </div>
+                  </div>
                 )}
 
                 {activeTab === "homeowner" && (
-                  <HomeownerSmsTab
-                    row={index.handoffByTeam.get("homeowner")}
-                    index={index}
-                    disabled={usingFallback}
-                    draft={smsDraft}
-                    drafting={draftingSms}
-                    sending={sendingSms}
-                    sentResult={sentSms}
-                    sendError={smsError}
-                    onDraftSms={handleDraftSms}
-                    onApproveSend={handleApproveSendSms}
-                    onJumpToItem={handleJumpToItem}
-                  />
+                  <div className="rx-planning">
+                    <PlanSideNav
+                      visit={visit}
+                      index={index}
+                      active="homeowner"
+                      onNavigate={setActiveTab}
+                    />
+                    <div className="rx-plan-body">
+                      <HomeownerSmsTab
+                        row={index.handoffByTeam.get("homeowner")}
+                        index={index}
+                        disabled={usingFallback}
+                        draft={smsDraft}
+                        drafting={draftingSms}
+                        sending={sendingSms}
+                        sentResult={sentSms}
+                        sendError={smsError}
+                        onDraftSms={handleDraftSms}
+                        onApproveSend={handleApproveSendSms}
+                        onJumpToItem={handleJumpToItem}
+                      />
+                    </div>
+                  </div>
                 )}
               </div>
             )

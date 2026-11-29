@@ -4139,3 +4139,63 @@ textarea {
   padding: 7px 9px;
   background: #fff;
 }
+
+/* Tabs 2-6 line up with tab 1: left step list, then left-aligned content with the same spacing. */
+.rx-planning {
+  background: #fff;
+}
+.rx-plan-steps li {
+  list-style: none;
+}
+.rx-plan-step {
+  inline-size: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.rx-plan-step:hover:not(.is-active) {
+  background: #f5f6f8;
+}
+.rx-plan-card,
+.rx-plan-body {
+  inline-size: auto;
+  max-inline-size: 876px;
+  min-width: 0;
+  margin: 0;
+  padding: 18px 28px 48px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.rx-plan-body > .card.reonic-card,
+.rx-plan-body > .team-tab-stack {
+  inline-size: auto;
+  margin: 0;
+}
+.rx-plan-body .card.reonic-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+@media (max-width: 900px) {
+  .rx-plan-card,
+  .rx-plan-body {
+    padding: 14px 14px 40px;
+  }
+}
+.rx-plan-body textarea,
+.rx-plan-body input[type="text"] {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--rx-ink);
+  border: 1px solid var(--rx-line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #fff;
+}
